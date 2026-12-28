@@ -246,6 +246,21 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 .chart .part { fill: var(--band); }
 .chart .limit { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
 
+/* Vergleich */
+.compare { margin-top: var(--gap); }
+.compare-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.compare-inputs label, .compare-custom label { color: var(--ink-2); }
+.compare-inputs select, .compare-custom input {
+  min-height: 40px; max-width: 100%; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2);
+  background: #17141f; color: var(--ink); font: inherit;
+}
+.compare-custom { display: flex; flex-wrap: wrap; gap: 14px 40px; margin-top: 14px; font-size: 14px; }
+.compare-custom fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.compare-custom legend { margin-bottom: 6px; }
+#compare-note { margin-top: 14px; }
+.period-a { --band: var(--accent); }
+.period-b { --band: #d55181; }
+
 /* Diagramme */
 .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); margin-top: var(--gap); }
 .charts .card { display: flex; flex-direction: column; }
@@ -339,6 +354,8 @@ footer { margin: 20px 4px 8px; color: var(--ink-2); font-size: 13px; }
   .topbar { padding: 8px 8px 8px 16px; }
   .drop-hint { display: none; }
   .kpi h2 { min-height: 2.9em; }
+  #compare-table :is(th, td) { padding: 9px 6px; }
+  #compare-table th:first-child { padding-left: 0; white-space: normal; }
   .kpi .value { margin-top: 8px; font-size: 30px; }
   .kpi .value small { display: block; margin-top: 4px; }
   .brand img { height: 56px; }

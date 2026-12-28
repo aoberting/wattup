@@ -209,6 +209,43 @@
       </section>
     </div>
 
+    <section class="card compare" aria-labelledby="compare-title">
+      <div class="check-head">
+        <div>
+          <h2 id="compare-title">Zeiträume vergleichen</h2>
+          <p class="note">Unabhängig vom Zeitraumfilter oben</p>
+        </div>
+        <div class="compare-inputs">
+          <label for="compare-mode">Vergleich</label>
+          <select id="compare-mode">
+            <option value="season">Sommer gegen Winter</option>
+            <option value="custom">Eigene Zeiträume</option>
+          </select>
+        </div>
+      </div>
+      <div class="compare-custom" id="compare-custom" hidden>
+        <fieldset><legend>Zeitraum A</legend>
+          <span class="date"><label for="a-from">von</label> <input type="date" id="a-from"></span>
+          <span class="date"><label for="a-to">bis</label> <input type="date" id="a-to"></span>
+        </fieldset>
+        <fieldset><legend>Zeitraum B</legend>
+          <span class="date"><label for="b-from">von</label> <input type="date" id="b-from"></span>
+          <span class="date"><label for="b-to">bis</label> <input type="date" id="b-to"></span>
+        </fieldset>
+      </div>
+      <p class="check-verdict" id="compare-verdict"></p>
+      <div class="check-body" id="compare-body">
+        <div class="table-scroll"><table class="data-table" id="compare-table"></table></div>
+        <div>
+          <h3>Verbrauch bei gleichem Tempo</h3>
+          <ul class="bands" id="compare-legend"></ul>
+          <div class="chart" id="compare-chart"></div>
+          <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="compare-speed-table"></table></div></details>
+        </div>
+      </div>
+      <p class="note" id="compare-note"></p>
+    </section>
+
     <section class="card trips-card" aria-labelledby="trips-title">
       <h2 id="trips-title">Fahrten</h2>
       <p class="note">Wähle eine Fahrt, um ihren Fahrbereich im Kennfeld zu markieren.</p>

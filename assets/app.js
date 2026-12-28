@@ -915,7 +915,7 @@ function renderVehicles() {
 function updateVehicle() {
   saveVehicles();
   renderVehicles();
-  if (state.result) { renderMap(); renderForecast(); renderCheck(); }
+  if (state.result) { renderMap(); renderForecast(); renderCheck(); renderCompare(); }
 }
 
 /* ---------- Diagramme ---------- */
@@ -963,7 +963,7 @@ function drawChart(host, { label, max, columns, minSlot, draw }) {
       svg('text', { x: left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, fmt(tick, Number.isInteger(ticks[1]) ? 0 : 1)),
     );
   }
-  const every = Math.ceil(Math.max(...columns.map(c => c.tick.length)) * 6.6 / slot);
+  const every = Math.ceil(Math.max(...columns.map(c => c.tick.length)) * 7.6 / slot);
   columns.forEach((c, i) => {
     if (i % every === 0) root.append(svg('text', { x: x(i), y: height - 8, 'text-anchor': 'middle' }, c.tick));
   });
@@ -1025,17 +1025,25 @@ function renderSpeedChart() {
       sum.speedSeconds += cell.speedSeconds;
       sum.powerSeconds += cell.powerSeconds;
     }
-    return { ...band, values: speeds.map(v => coveredConsumption(sums.get(v))) };
+    return { ...band, label: `${band.name}, ${band.range}`, values: speeds.map(v => coveredConsumption(sums.get(v))) };
   });
-  $('speed-legend').replaceChildren(...BANDS.map(band => {
-    const li = el('li', band.key);
-    li.append(el('i', 'band-key'), `${band.name}, ${band.range}`);
+  drawSpeedLines({
+    host: $('speed-chart'), legend: $('speed-legend'), table: $('speed-table'),
+    label: 'Verbrauch über Geschwindigkeit je Temperaturband', speeds, series,
+  });
+}
+
+/** Verbrauch über Geschwindigkeit. series: [{ key, name, label, values }], ein Wert je Geschwindigkeitsbereich. */
+function drawSpeedLines({ host, legend, table, label, speeds, series }) {
+  legend.replaceChildren(...series.map(s => {
+    const li = el('li', s.key);
+    li.append(el('i', 'band-key'), s.label);
     return li;
   }));
 
   const show = value => (Number.isFinite(value) ? fmt(value, 1) : 'zu wenig Daten');
-  drawChart($('speed-chart'), {
-    label: 'Verbrauch über Geschwindigkeit je Temperaturband',
+  drawChart(host, {
+    label,
     max: Math.max(0, ...series.flatMap(s => s.values).filter(Number.isFinite)),
     minSlot: 18,
     columns: speeds.map((v, i) => ({
@@ -1066,7 +1074,7 @@ function renderSpeedChart() {
       }
     },
   });
-  fillTable($('speed-table'), ['km/h', ...BANDS.map(b => `${b.name} (${b.range})`)],
+  fillTable(table, ['km/h', ...series.map(s => s.label)],
     speeds.map((v, i) => [span(v, SPEED_STEP), ...series.map(s => show(s.values[i]))]));
 }
 
@@ -1232,6 +1240,119 @@ function renderCheck() {
     [...over].sort((a, b) => b.energy - a.energy).map(d => [
       formatDate(d.first), fmt(d.trips), fmt(d.distance), fmt(d.energy, 1), `mindestens ${fmt(d.energy - usable, 1)}`,
     ]));
+}
+
+/* ---------- Vergleich zweier Zeiträume ---------- */
+
+const SEASONS = {
+  a: { name: 'Sommer', at: 'im Sommer', hint: 'Juni bis August', months: ['06', '07', '08'] },
+  b: { name: 'Winter', at: 'im Winter', hint: 'Dezember bis Februar', months: ['12', '01', '02'] },
+};
+
+function comparePeriods() {
+  const custom = $('compare-mode').value === 'custom';
+  return ['a', 'b'].map(id => {
+    const from = $(`${id}-from`).value, to = $(`${id}-to`).value;
+    const inside = custom
+      ? day => (!from || day >= from) && (!to || day <= to)
+      : day => SEASONS[id].months.includes(day.slice(5, 7));
+    const trips = state.trips.filter(t => inside(dayOf(t.samples[0])));
+    const total = newSum(), bySpeed = new Map();
+    for (const trip of trips) {
+      for (const s of trip.samples) {
+        if (!s.dt) continue;
+        addTo(total, s);
+        if (s.speed < SPEED_START) continue;
+        const v = Math.floor(s.speed / SPEED_STEP) * SPEED_STEP;
+        if (!bySpeed.has(v)) bySpeed.set(v, newSum());
+        addTo(bySpeed.get(v), s);
+      }
+    }
+    return {
+      key: `period-${id}`, trips, total, bySpeed,
+      name: custom ? `Zeitraum ${id.toUpperCase()}` : SEASONS[id].name,
+      at: custom ? `in Zeitraum ${id.toUpperCase()}` : SEASONS[id].at,
+      hint: custom ? '' : ` (${SEASONS[id].hint})`,
+    };
+  });
+}
+
+/**
+ * Mehrverbrauch von B gegenüber A in Prozent, wenn beide gleich schnell gefahren wären:
+ * je Geschwindigkeitsbereich verglichen und mit der gemeinsamen Strecke gewichtet.
+ */
+function sameSpeedChange(a, b) {
+  let energyA = 0, energyB = 0, shared = 0;
+  for (const [v, sumA] of a.bySpeed) {
+    const sumB = b.bySpeed.get(v);
+    if (!sumB || !isCovered(sumA) || !isCovered(sumB)) continue;
+    const weight = km(sumA) + km(sumB);
+    energyA += consumption(sumA) * weight;
+    energyB += consumption(sumB) * weight;
+    shared += weight;
+  }
+  return { change: energyA > 0 ? (energyB / energyA - 1) * 100 : NaN, share: shared / (km(a.total) + km(b.total)) * 100 };
+}
+
+function renderCompare() {
+  const [a, b] = comparePeriods();
+  const lacking = [a, b].filter(p => !isCovered(p.total));
+  $('compare-body').hidden = lacking.length > 0;
+  $('compare-note').textContent = '';
+  if (lacking.length) {
+    $('compare-verdict').textContent = `Zu wenig Daten für ${lacking.map(p => p.name + p.hint).join(' und ')}.`;
+    return;
+  }
+
+  const useA = consumption(a.total), useB = consumption(b.total);
+  const { change, share } = sameSpeedChange(a, b);
+  const compared = x => (Math.abs(x) < 0.5 ? `gleich hoch wie ${a.at}` : `${fmt(Math.abs(x))} % ${x > 0 ? 'höher' : 'niedriger'} als ${a.at}`);
+  const pace = a.trips[0].summary ? 'gleichem mittlerem Tempo' : 'gleichem Tempo';
+  const At = b.at[0].toUpperCase() + b.at.slice(1);
+  $('compare-verdict').textContent = Number.isFinite(change)
+    ? `${At} ist der Verbrauch bei ${pace} ${compared(change)}.`
+    : `${b.name} und ${a.name} haben keinen gemeinsamen Geschwindigkeitsbereich.`;
+
+  const signed = (x, digits) => {
+    const text = fmt(x, digits);
+    return x > 0 && /[1-9]/.test(text) ? `+${text}` : text;
+  };
+  const line = (label, value, digits) => {
+    const x = value(a), y = value(b);
+    return [label, fmt(x, digits), fmt(y, digits), signed(y - x, digits)];
+  };
+  fillTable($('compare-table'), ['', a.name, b.name, 'Differenz'], [
+    line('Fahrten', p => p.trips.length, 0),
+    line('Strecke in km', p => km(p.total), 0),
+    line('Verbrauch in kWh/100 km', p => consumption(p.total), 1),
+    line('Reichweite in km', p => METRICS.range.value(p.total), 0),
+    line('Mittlere Geschwindigkeit in km/h', p => p.total.speedSeconds / p.total.seconds, 0),
+    line('Mittlere Temperatur in °C', p => meanTemp(p.total), 1),
+  ]);
+  $('compare-note').textContent = `Über alle Fahrten ist der Verbrauch ${b.at} ${compared((useB / useA - 1) * 100)}.`
+    + (Number.isFinite(change) ? ` Der Vergleich bei ${pace} nutzt ${fmt(share)} % der Strecke.` : '');
+
+  const used = [...a.bySpeed.keys(), ...b.bySpeed.keys()];
+  const speeds = [];
+  if (used.length) for (let v = Math.min(...used); v <= Math.max(...used); v += SPEED_STEP) speeds.push(v);
+  drawSpeedLines({
+    host: $('compare-chart'), legend: $('compare-legend'), table: $('compare-speed-table'),
+    label: `Verbrauch über Geschwindigkeit, ${a.name} und ${b.name}`, speeds,
+    series: [a, b].map(p => ({ key: p.key, name: p.name, label: p.name + p.hint, values: speeds.map(v => coveredConsumption(p.bySpeed.get(v))) })),
+  });
+}
+
+/** Eigene Zeiträume beginnen mit der ersten und zweiten Hälfte der Daten. */
+function presetCompare(days) {
+  const from = Date.parse(days[0]), to = Date.parse(days[days.length - 1]);
+  const iso = t => new Date(t).toISOString().slice(0, 10);
+  const middle = from + Math.floor((to - from) / 2 / 86400000) * 86400000;
+  $('a-from').value = days[0];
+  $('a-to').value = iso(middle);
+  $('b-from').value = iso(middle + 86400000);
+  $('b-to').value = days[days.length - 1];
+  $('compare-mode').value = 'season';
+  $('compare-custom').hidden = true;
 }
 
 /* ---------- Fahrtenliste ---------- */
@@ -1491,7 +1612,9 @@ function importFiles(files, { published = false } = {}) {
   const days = trips.map(t => dayOf(t.samples[0])).sort();
   $('from').value = days[0];
   $('to').value = days[days.length - 1];
+  presetCompare(days);
   applyFilter();
+  renderCompare();
   presetForecast();
   renderForecast();
   renderReport(loaded.map(f => f.name), skipped, gaps, duplicates);
@@ -1616,6 +1739,11 @@ function setUpFilterAndTrips() {
   });
   for (const id of ['from', 'to']) $(id).addEventListener('change', () => { if (state.result) applyFilter(); });
   for (const id of ['check-start', 'check-reserve']) $(id).addEventListener('input', () => { if (state.result) renderCheck(); });
+  $('compare-mode').addEventListener('change', () => {
+    $('compare-custom').hidden = $('compare-mode').value !== 'custom';
+    if (state.result) renderCompare();
+  });
+  for (const id of ['a-from', 'a-to', 'b-from', 'b-to']) $(id).addEventListener('change', () => { if (state.result) renderCompare(); });
   $('export').addEventListener('click', () => { if (state.result && state.result.cells.size) exportCsv(); });
 
   const head = el('tr');
@@ -1644,7 +1772,7 @@ function setUpFilterAndTrips() {
     const now = $('speed-chart').clientWidth;
     if (now === width) return;
     width = now;
-    if (state.result) { renderCheck(); renderCharts(); }
+    if (state.result) { renderCheck(); renderCharts(); renderCompare(); }
   }).observe($('speed-chart'));
 }
 
