@@ -354,7 +354,8 @@ footer { margin: 20px 4px 8px; color: var(--ink-2); font-size: 13px; }
   .topbar { padding: 8px 8px 8px 16px; }
   .drop-hint { display: none; }
   .kpi h2 { min-height: 2.9em; }
-  #compare-table :is(th, td) { padding: 9px 6px; }
+  #compare-table { font-size: 13px; }
+  #compare-table :is(th, td) { padding: 9px 4px; }
   #compare-table th:first-child { padding-left: 0; white-space: normal; }
   .kpi .value { margin-top: 8px; font-size: 30px; }
   .kpi .value small { display: block; margin-top: 4px; }
