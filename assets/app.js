@@ -101,7 +101,7 @@ function mapTripColumns(header) {
   };
   const columns = mapColumns(header);
   const map = {
-    arrival: find(/^(arrival|ankunft|end time|endzeit|ende\b)/),
+    arrival: find(/^(arrival|ankunft|end time|endzeit|ende\b|datum\b|date\b)/),
     duration: find(/driving time|fahrzeit|fahrtdauer|duration|^dauer/),
     speed: find(/speed|geschwindigkeit|tempo\b/),
     distance: find(/distance|strecke|entfernung/),
@@ -203,6 +203,12 @@ function parseTime(raw) {
   return { t: t - (zone[0] === '-' ? -1 : 1) * offset * 60000, zoned: true };
 }
 
+/** Reines Datum als JJJJ-MM-TT oder TT.MM.JJJJ. Liefert Mitternacht als Ortszeit oder null. */
+function parseDay(raw) {
+  const s = (raw ?? '').trim();
+  return /^(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4})$/.test(s) ? parseTime(`${s} 00:00`) : null;
+}
+
 function readFile(text, fileName) {
   const rows = parseCsv(text);
   if (!rows.length) throw new ImportError(`${fileName} ist leer.`);
@@ -265,19 +271,21 @@ function readTripRows(rows, header, columns, fileName) {
 
   for (const row of rows.slice(1)) {
     const cell = column => row[column.index];
-    const arrival = parseTime(cell(columns.arrival));
+    const day = parseDay(cell(columns.arrival));
+    const arrival = day || parseTime(cell(columns.arrival));
     const minutes = parseMinutes(cell(columns.duration), columns.duration.name);
     const distance = parseNumber(cell(columns.distance)) * miles(columns.distance);
     const per100 = parseNumber(cell(columns.consumption)) / miles(columns.consumption);
     const speed = columns.speed ? parseNumber(cell(columns.speed)) * miles(columns.speed) : distance / minutes * 60;
-    if (!arrival) { skip('Ankunftszeit'); continue; }
+    if (!arrival) { skip('Ankunftszeit oder Datum'); continue; }
     if (!(minutes > 0 && minutes <= 2880)) { skip('Fahrzeit'); continue; }
     if (!(distance > 0 && distance <= 3000)) { skip('Strecke'); continue; }
     if (!(speed > 0 && speed <= 300)) { skip('Geschwindigkeit'); continue; }
     if (!(per100 >= -100 && per100 <= 300)) { skip('Verbrauch'); continue; }
     const temp = columns.temp ? columns.temp.convert(parseNumber(cell(columns.temp))) : NaN;
     samples.push({
-      t: arrival.t - minutes * 60000,
+      t: day ? day.t : arrival.t - minutes * 60000,
+      dayOnly: Boolean(day),
       zoned: arrival.zoned,
       trip: columns.trip ? (cell(columns.trip) ?? '').trim() : '',
       dt: minutes * 60,
@@ -349,8 +357,9 @@ const LONG_TRIP_KM = 50; // darüber gilt die Wettertemperatur am Heimatort nur 
 /** Fahrten aus einem Export mit einer Zeile je Fahrt. Doppelte Fahrten zählen einmal, bevorzugt die mit Temperatur. */
 function buildSummaryTrips(samples) {
   const unique = new Map();
-  for (const s of samples) {
-    const key = `${s.t}|${s.dt}|${s.km}`;
+  for (const [i, s] of samples.entries()) {
+    // Ohne Uhrzeit können Hin- und Rückweg gleich aussehen, deshalb gelten solche Zeilen nie als doppelt.
+    const key = s.dayOnly ? i : `${s.t}|${s.dt}|${s.km}`;
     const known = unique.get(key);
     if (!known || (known.temp === null && s.temp !== null)) unique.set(key, s);
   }
@@ -367,7 +376,7 @@ function buildSummaryTrips(samples) {
     const least = Math.max(0, s.speed - 1) * Math.max(0, minutes - 1) / 60 - 1;
     const most = (s.speed + 1) * (minutes + 1) / 60 + 1;
     if (s.km < least || s.km > most) trip.doubts.push('Strecke passt nicht zu Tempo und Fahrzeit');
-    if (next && s.t + s.dt * 1000 > next.t + 60000) trip.doubts.push('überschneidet sich mit der nächsten Fahrt');
+    if (next && !s.dayOnly && !next.dayOnly && s.t + s.dt * 1000 > next.t + 60000) trip.doubts.push('überschneidet sich mit der nächsten Fahrt');
     const per100 = s.kwh / s.km * 100;
     if (per100 < 5 || per100 > 60) trip.doubts.push('ungewöhnlicher Verbrauch');
   });
@@ -666,7 +675,7 @@ const METRICS = {
   density: { title: 'Messdauer in Minuten', unit: 'min', digits: 0, value: sum => sum.seconds / 60 },
 };
 
-const state = { result: null, metric: 'consumption', source: 'measured', focus: null, trips: [], marked: null, sort: { key: 'start', direction: -1 } };
+const state = { result: null, metric: 'consumption', source: 'measured', focus: null, example: false, trips: [], marked: null, sort: { key: 'start', direction: -1 } };
 
 const SCALE = ['#2b2252', '#4a3a96', '#7560d6', '#a994ff', '#e6dfff']
   .map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
@@ -1371,7 +1380,7 @@ function presetCompare(days) {
 /* ---------- Fahrtenliste ---------- */
 
 const formatStart = s => new Intl.DateTimeFormat('de-DE', {
-  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', ...(s.zoned ? {} : { timeZone: 'UTC' }),
+  day: '2-digit', month: '2-digit', year: 'numeric', ...(s.dayOnly ? {} : { hour: '2-digit', minute: '2-digit' }), ...(s.zoned ? {} : { timeZone: 'UTC' }),
 }).format(s.t);
 
 const TRIP_COLUMNS = [
@@ -1481,7 +1490,7 @@ function exportCsv() {
     'Messdauer min', 'Strecke km', 'Messung kWh/100 km', 'Messung Reichweite km', 'Messung kW',
     'Modell kWh/100 km', 'Modell Reichweite km', 'Modell kW', 'Batteriekapazität kWh', 'Herkunft',
   ]];
-  const origin = demo && demo === tripCount ? 'Demodaten' : demo ? 'teilweise Demodaten' : state.result.summary ? 'Fahrtmittelwerte' : 'importierte Daten';
+  const origin = demo && demo === tripCount ? 'Demodaten' : demo ? 'teilweise Demodaten' : state.example ? 'Beispieldaten' : state.result.summary ? 'Fahrtmittelwerte' : 'importierte Daten';
   for (const t of [...temps].reverse()) {
     for (const v of speeds) {
       const cell = cells.get(`${v}|${t}`);
@@ -1523,12 +1532,14 @@ function renderPeriod() {
   $('speed-note').textContent = `kWh/100 km ${summary ? 'nach mittlerer Geschwindigkeit der Fahrt' : 'aus Messwerten'}, je Temperaturband`;
 
   const demo = $('demo');
-  demo.hidden = !demoCount;
+  demo.hidden = !demoCount && !state.example;
   if (demoCount) {
     demo.replaceChildren(
       el('strong', '', 'Demodaten'),
       ` ${demoCount === tripCount ? 'Alle Fahrten sind' : `${fmt(demoCount)} von ${fmt(tripCount)} Fahrten sind`} simuliert. Die Werte sagen nichts über ein echtes Auto aus.`,
     );
+  } else if (state.example) {
+    demo.replaceChildren(el('strong', '', 'Beispieldaten'), ' Echte Fahrten eines Elektroautos. Lade deine eigene CSV, um deine Fahrten auszuwerten.');
   }
 }
 
@@ -1551,7 +1562,7 @@ function renderReport(source, skipped, gaps, duplicates) {
   const doubt = text => fmt(count(t => t.doubts.some(d => d.startsWith(text))));
   fillList($('checks'), [
     ['Strecke unstimmig', doubt('Strecke')],
-    ['Überschneidungen', doubt('überschneidet')],
+    ['Überschneidungen', state.trips.some(t => t.samples[0].dayOnly) ? 'ohne Uhrzeit offen' : doubt('überschneidet')],
     ['Verbrauch ungewöhnlich', doubt('ungewöhnlich')],
     ['Ohne Temperatur', fmt(count(t => t.samples[0].temp === null))],
     [`Temperatur genähert (≈)`, fmt(count(t => t.approximate))],
@@ -1619,6 +1630,7 @@ function importFiles(files, { published = false } = {}) {
 
   const { trips, gaps, duplicates } = summary ? buildSummaryTrips(samples) : buildTrips(samples);
   state.trips = trips;
+  state.example = published && trips.every(t => !t.demo);
   // Neue Daten beginnen ungefiltert, sonst könnte ein alter Zeitraum alles ausblenden.
   $('range').value = 'all';
   $('custom-range').hidden = true;

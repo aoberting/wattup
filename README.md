@@ -38,6 +38,7 @@ Auf GitHub Pages: alle Dateien ins Repository legen und unter Settings > Pages d
 
 Exporte mit Mittelwerten je Fahrt werden ebenfalls erkannt, zum Beispiel mit den Spalten `Arrival time`, `Driving time (minutes)`, `Average speed (km/h)`, `Distance (km)` und `Avg. consumption (kWh/100 km)`.
 
+- Statt der Ankunftszeit genügt eine Spalte `datum` ohne Uhrzeit. Überschneidungen lassen sich dann nicht prüfen, und gleiche Zeilen gelten nicht als doppelt.
 - `aussentemperatur_c` ist ergänzbar. Fahrten ohne Temperatur fehlen in Kennfeld und Modell, zählen aber in den übrigen Auswertungen.
 - Steht in `temperatur_quelle` „Wetterdaten“, weist die Seite darauf hin und kennzeichnet Fahrten über 50 km als Näherung (≈).
 - Das Kennfeld zeigt dann ganze Fahrten nach mittlerem Tempo, nicht den Verbrauch bei konstantem Tempo. Dasselbe gilt für Modell und Prognose.
@@ -87,7 +88,11 @@ Sommer (Juni bis August) gegen Winter (Dezember bis Februar) oder zwei eigene Ze
 
 ## Daten und Datenschutz
 
-`data/fahrten.csv` enthält ausschließlich simulierte Fahrten (`DEMO-`). Die Werte sagen nichts über ein echtes Auto aus.
+`data/fahrten.csv` enthält 687 echte Fahrten eines Elektroautos als Beispieldaten, eine Zeile je Fahrt. Sie erscheinen beim Öffnen der Seite, bis eine eigene CSV geladen wird.
+
+- Uhrzeiten sind entfernt, Fahrten eines Tages nach Strecke sortiert und Temperaturen auf ganze Grad gerundet.
+- Quelle der Temperaturen: Deutscher Wetterdienst, je Fahrt gemittelt und gerundet. Sie stammen nicht aus dem Fahrzeug.
+- Fahrten, deren `fahrt_id` mit `DEMO-` beginnt, kennzeichnet die Seite als simuliert.
 
 Eine GitHub-Pages-Seite ist in der Regel öffentlich. Lege keine GPS-Positionen, Kennzeichen oder Fahrgestellnummern in `data/` ab. Dateien, die du über „CSV laden“ öffnest, bleiben im Browser.
 
