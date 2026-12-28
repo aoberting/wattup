@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Kennfeld für Verbrauch, Reichweite und Leistung über Fahrgeschwindigkeit und Umgebungstemperatur.">
+<meta name="theme-color" content="#09080d">
+<title>Wattup – EV Stats</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="preload" href="assets/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js" defer></script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<div class="page">
+  <header class="card topbar">
+    <p class="brand"><img src="assets/logo.png" width="360" height="345" alt="">Wattup</p>
+    <div class="topbar-actions">
+      <span class="drop-hint">CSV hierher ziehen oder</span>
+      <input class="visually-hidden" type="file" id="file" accept=".csv,.tsv,.txt,text/csv" multiple>
+      <label class="button" for="file">CSV laden</label>
+    </div>
+  </header>
+
+  <main>
+    <div class="title-row">
+      <h1>Verbrauch nach Tempo und Temperatur</h1>
+      <p class="period" id="period"></p>
+    </div>
+
+    <div class="vehicle-row">
+      <label for="vehicle">Fahrzeugvariante</label>
+      <select id="vehicle"></select>
+      <button class="button-quiet" type="button" id="vehicle-edit">Bearbeiten</button>
+      <button class="button-quiet" type="button" id="vehicle-add">Variante hinzufügen</button>
+    </div>
+
+    <p class="demo" id="demo" hidden></p>
+    <div id="messages" aria-live="polite"></div>
+    <noscript><p class="message message-error">Diese Seite braucht JavaScript, um die Messdaten auszuwerten.</p></noscript>
+
+    <section class="kpis" aria-label="Kennzahlen">
+      <div class="card kpi"><h2>Strecke</h2><p class="value"><span id="kpi-distance">–</span> <small>km</small></p><p class="note" id="note-distance"></p></div>
+      <div class="card kpi"><h2>Verbrauch</h2><p class="value"><span id="kpi-consumption">–</span> <small>kWh/100 km</small></p><p class="note" id="note-consumption"></p></div>
+      <div class="card kpi"><h2>Mittlere Geschwindigkeit</h2><p class="value"><span id="kpi-speed">–</span> <small>km/h</small></p><p class="note" id="note-speed"></p></div>
+      <div class="card kpi"><h2>Mittlere Temperatur</h2><p class="value"><span id="kpi-temperature">–</span> <small>°C</small></p><p class="note" id="note-temperature"></p></div>
+    </section>
+
+    <div class="board">
+      <section class="card map-card" aria-labelledby="map-title">
+        <div class="map-head">
+          <div>
+            <h2 id="map-title">Kennfeld</h2>
+            <p class="note" id="map-subtitle"></p>
+          </div>
+          <div class="map-controls">
+          <fieldset class="segmented" id="source">
+            <legend class="visually-hidden">Datenquelle im Kennfeld</legend>
+            <label><input type="radio" name="source" value="measured" checked><span>Messung</span></label>
+            <label><input type="radio" name="source" value="model"><span>Modell</span></label>
+          </fieldset>
+          <fieldset class="segmented" id="metric">
+            <legend class="visually-hidden">Größe im Kennfeld</legend>
+            <label><input type="radio" name="metric" value="consumption" checked><span>Verbrauch</span></label>
+            <label><input type="radio" name="metric" value="range"><span>Reichweite</span></label>
+            <label><input type="radio" name="metric" value="power"><span>Leistung</span></label>
+            <label><input type="radio" name="metric" value="density"><span>Datendichte</span></label>
+          </fieldset>
+          </div>
+        </div>
+
+        <div class="map-scroll" id="map-scroll">
+          <table class="map" id="map" role="grid" aria-labelledby="map-title" aria-describedby="map-subtitle"></table>
+          <p class="empty" id="map-empty" hidden></p>
+        </div>
+
+        <div class="legend">
+          <div class="scale"><span id="scale-min"></span><span class="scale-bar" aria-hidden="true"></span><span id="scale-max"></span></div>
+          <span class="key" data-source="measured"><i class="swatch thin" aria-hidden="true"></i>unter 3 min oder 1 km</span>
+          <span class="key" data-source="measured"><i class="swatch none" aria-hidden="true"></i>keine Messung</span>
+          <span class="key" data-source="model" hidden><i class="swatch solid" aria-hidden="true"></i>durch Messung gedeckt</span>
+          <span class="key" data-source="model" hidden><i class="swatch projected" aria-hidden="true"></i>nur hochgerechnet</span>
+        </div>
+        <p class="note model-note" id="model-note"></p>
+      </section>
+
+      <div class="side">
+      <section class="insight" aria-labelledby="insight-title">
+        <h2 id="insight-title">Erkenntnis</h2>
+        <p class="insight-text" id="insight-text"></p>
+        <p class="insight-note" id="insight-note"></p>
+      </section>
+
+      <section class="card data-card" aria-labelledby="data-title">
+        <h2 id="data-title">Datenlage</h2>
+        <p class="note">Felder im gezeigten Bereich</p>
+        <div class="coverage" id="coverage" aria-hidden="true"><i class="covered"></i><i class="thin"></i><i class="none"></i></div>
+        <dl class="coverage-values">
+          <div><dt>gedeckt</dt><dd id="cov-covered">–</dd></div>
+          <div><dt>zu wenig</dt><dd id="cov-thin">–</dd></div>
+          <div><dt>leer</dt><dd id="cov-none">–</dd></div>
+        </dl>
+        <h3>Import</h3>
+        <dl class="report" id="report"></dl>
+      </section>
+      </div>
+    </div>
+
+    <section class="card forecast" aria-labelledby="forecast-title">
+      <div class="forecast-head">
+        <h2 id="forecast-title">Verbrauchsprognose</h2>
+        <p class="note" id="forecast-basis"></p>
+      </div>
+      <p class="empty" id="forecast-empty" hidden></p>
+      <div class="forecast-body" id="forecast-body">
+        <div class="sliders">
+          <div class="slider">
+            <label for="f-speed">Geschwindigkeit</label><output for="f-speed" id="f-speed-out"></output>
+            <input type="range" id="f-speed" min="10" max="180" step="5" value="100">
+          </div>
+          <div class="slider">
+            <label for="f-temp">Umgebungstemperatur</label><output for="f-temp" id="f-temp-out"></output>
+            <input type="range" id="f-temp" min="-20" max="40" step="1" value="10">
+          </div>
+        </div>
+        <dl class="results">
+          <div><dt>Verbrauch</dt><dd><span id="f-consumption"></span> <small>kWh/100 km</small></dd></div>
+          <div><dt>Reichweite</dt><dd><span id="f-range"></span> <small>km</small></dd><dd class="note" id="f-vehicle"></dd></div>
+        </dl>
+        <div>
+          <h3>Energieanteile</h3>
+          <dl class="shares" id="shares"></dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>Alle Daten werden nur in deinem Browser verarbeitet und nicht hochgeladen.</footer>
+</div>
+
+<dialog class="dialog" id="vehicle-dialog" aria-labelledby="dialog-title">
+  <form method="dialog" id="vehicle-form">
+    <h2 id="dialog-title"></h2>
+    <label for="v-name">Bezeichnung</label>
+    <input type="text" id="v-name" maxlength="60" required autocomplete="off">
+    <label for="v-capacity">Nutzbare Batteriekapazität in kWh</label>
+    <input type="number" id="v-capacity" min="5" max="300" step="0.1" required inputmode="decimal">
+    <p class="note">Die Kapazität bestimmt die Reichweite. Der Verbrauch kommt weiterhin aus den geladenen Fahrten.</p>
+    <div class="dialog-actions">
+      <button class="button-quiet" type="button" id="vehicle-delete">Löschen</button>
+      <button class="button-quiet" type="button" id="vehicle-cancel">Abbrechen</button>
+      <button class="button" type="submit">Speichern</button>
+    </div>
+  </form>
+</dialog>
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<div class="dropzone" id="dropzone" hidden><p>CSV hier ablegen</p></div>
+</body>
+</html>

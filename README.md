@@ -1,0 +1,68 @@
+# Wattup
+
+<img src="assets/logo.png" alt="Logo: Wattup, EV Stats" width="240">
+
+Statisches Dashboard, das Messdaten aus Fahrten mit einem Elektroauto auswertet. Das Kennfeld zeigt Verbrauch, Reichweite, Leistung und Datendichte über Fahrgeschwindigkeit und Umgebungstemperatur.
+
+**Stand: Phase 2.** Import, Rechenregeln, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis und Fahrzeugvarianten. Diagramme, Fahrtenliste, Zeitraumfilter und Export folgen.
+
+## Starten
+
+Lokal, im Ordner mit `index.html`:
+
+```
+python3 -m http.server 8000
+```
+
+Dann `http://localhost:8000` öffnen. Per Doppelklick geöffnet lädt der Browser die Startdaten nicht.
+
+Auf GitHub Pages: alle Dateien ins Repository legen und unter Settings > Pages den Branch und den Ordner `/ (root)` wählen.
+
+## Datenformat
+
+| Spalte | Pflicht | Bedeutung |
+|---|---|---|
+| `fahrt_id` | nein | Fehlt sie, beginnt nach 10 min Pause eine neue Fahrt |
+| `zeitstempel` | ja | ISO 8601 oder `TT.MM.JJJJ HH:MM:SS` |
+| `geschwindigkeit_kmh` | ja | Fahrgeschwindigkeit |
+| `aussentemperatur_c` | ja | Umgebungstemperatur |
+| `leistung_kw` | ja | Batterieleistung, Rekuperation negativ |
+| `soc_prozent` | nein | Ladestand |
+
+- Trennzeichen Komma, Semikolon oder Tab, Dezimalpunkt oder Dezimalkomma.
+- Gängige deutsche und englische Spaltennamen werden erkannt. Steht eine der Einheiten mph, m/s, °F oder W im Spaltennamen, wird umgerechnet.
+- Mehrere gleichzeitig gewählte Dateien werden zusammengeführt. Ein Import ersetzt die angezeigten Daten.
+- Zeilen mit unlesbaren Werten werden übersprungen und gezählt. Das gilt auch außerhalb von 0 bis 300 km/h, −50 bis 60 °C und −600 bis 1000 kW.
+
+## Rechenregeln
+
+- Ein Messwert gilt bis zum nächsten Messwert derselben Fahrt. Lücken über 120 s zählen nicht.
+- Verbrauch = Summe Energie / Summe Strecke × 100, nie der Mittelwert einzelner Verbräuche.
+- Raster 10 km/h × 5 °C ab 10 km/h. Die Kennzahlen enthalten auch Standzeiten.
+- Ein Feld zeigt erst ab 3 min und 1 km eine Zahl.
+
+## Modell
+
+```
+P = c0 + c1·v + c2·v³·ρ(T) + c3·max(0, 20−T) + c4·max(0, T−22)
+```
+
+Grundlast, Rollwiderstand, Luftwiderstand, Heizen und Kühlen. Angepasst nach der Methode der kleinsten Quadrate, gewichtet nach Dauer, alle Koeffizienten ≥ 0.
+
+- Mindestens 5 Geschwindigkeitsbereiche, 3 Temperaturbereiche und 200 Messpunkte. Ein Bereich zählt ab 3 min und 1 km. Sonst bleibt das Modell mit Begründung ausgeblendet.
+- Hochgerechnete Felder erscheinen als Rahmen, gedeckte als Fläche.
+- Die Abweichung ist der mittlere Betrag der Differenz je gedecktem Feld, gewichtet nach Dauer.
+
+## Fahrzeugvarianten
+
+Über „Variante hinzufügen“ lassen sich Fahrzeuge mit Bezeichnung und nutzbarer Batteriekapazität anlegen. Die Kapazität bestimmt die Reichweite, der Verbrauch kommt aus den geladenen Fahrten. Varianten werden nur im eigenen Browser gespeichert.
+
+## Daten und Datenschutz
+
+`data/fahrten.csv` enthält ausschließlich simulierte Fahrten (`DEMO-`). Die Werte sagen nichts über ein echtes Auto aus.
+
+Eine GitHub-Pages-Seite ist in der Regel öffentlich. Lege keine GPS-Positionen, Kennzeichen oder Fahrgestellnummern in `data/` ab. Dateien, die du über „CSV laden“ öffnest, bleiben im Browser.
+
+## Schrift
+
+Figtree, SIL Open Font License, siehe `assets/fonts/LICENSE-Figtree.txt`.
