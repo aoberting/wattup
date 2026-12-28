@@ -4,7 +4,7 @@
 
 Statisches Dashboard, das Messdaten aus Fahrten mit einem Elektroauto auswertet. Das Kennfeld zeigt Verbrauch, Reichweite, Leistung und Datendichte über Fahrgeschwindigkeit und Umgebungstemperatur.
 
-**Stand: Phase 3.** Import, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis, Fahrzeugvarianten, Diagramme, Fahrtenliste, Zeitraumfilter und Export.
+**Stand: Phase 4.** Import von Messreihen und Fahrtmittelwerten, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis, Fahrzeugvarianten, Diagramme, Fahrtenliste, Zeitraumfilter und Export.
 
 ## Starten
 
@@ -33,6 +33,15 @@ Auf GitHub Pages: alle Dateien ins Repository legen und unter Settings > Pages d
 - Gängige deutsche und englische Spaltennamen werden erkannt. Steht eine der Einheiten mph, m/s, °F oder W im Spaltennamen, wird umgerechnet.
 - Mehrere gleichzeitig gewählte Dateien werden zusammengeführt. Ein Import ersetzt die angezeigten Daten.
 - Zeilen mit unlesbaren Werten werden übersprungen und gezählt. Das gilt auch außerhalb von 0 bis 300 km/h, −50 bis 60 °C und −600 bis 1000 kW.
+
+### Eine Zeile je Fahrt
+
+Exporte mit Mittelwerten je Fahrt werden ebenfalls erkannt, zum Beispiel mit den Spalten `Arrival time`, `Driving time (minutes)`, `Average speed (km/h)`, `Distance (km)` und `Avg. consumption (kWh/100 km)`.
+
+- `aussentemperatur_c` ist ergänzbar. Fahrten ohne Temperatur fehlen in Kennfeld und Modell, zählen aber in den übrigen Auswertungen.
+- Steht in `temperatur_quelle` „Wetterdaten“, weist die Seite darauf hin und kennzeichnet Fahrten über 50 km als Näherung (≈).
+- Das Kennfeld zeigt dann ganze Fahrten nach mittlerem Tempo, nicht den Verbrauch bei konstantem Tempo. Dasselbe gilt für Modell und Prognose.
+- Geprüft wird, ob Strecke, Tempo und Fahrzeit zusammenpassen, ob sich Fahrten überschneiden und ob der Verbrauch ungewöhnlich ist (unter 5 oder über 60 kWh/100 km).
 
 ## Rechenregeln
 

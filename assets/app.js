@@ -89,11 +89,28 @@ function privateColumns(header) {
   });
 }
 
-/** Export mit einer Zeile je Fahrt statt fortlaufender Messwerte. */
-function isTripSummary(header) {
-  const all = header.map(h => headerWords(h).join(' '));
-  const has = pattern => all.some(h => pattern.test(h));
-  return has(/driving time|fahrzeit|fahrtdauer|duration/) && has(/distance|strecke|entfernung/) && has(/consumption|verbrauch/);
+/**
+ * Export mit einer Zeile je Fahrt: Ankunft, Fahrzeit, Strecke und Durchschnittsverbrauch.
+ * Liefert die Spalten oder null, wenn die Datei fortlaufende Messwerte oder etwas anderes enthält.
+ */
+function mapTripColumns(header) {
+  const names = header.map(h => headerWords(h).join(' '));
+  const find = pattern => {
+    const index = names.findIndex(n => pattern.test(n));
+    return index < 0 ? undefined : { index, name: names[index] };
+  };
+  const columns = mapColumns(header);
+  const map = {
+    arrival: find(/^(arrival|ankunft|end time|endzeit|ende\b)/),
+    duration: find(/driving time|fahrzeit|fahrtdauer|duration|^dauer/),
+    speed: find(/speed|geschwindigkeit|tempo\b/),
+    distance: find(/distance|strecke|entfernung/),
+    consumption: find(/(consumption|verbrauch).*kwh 100/),
+    source: find(/temperatur quelle|temperature source/),
+    trip: columns.trip,
+    temp: columns.temp,
+  };
+  return map.arrival && map.duration && map.distance && map.consumption && !columns.power ? map : null;
 }
 
 /* ---------- Import: CSV lesen ---------- */
@@ -190,14 +207,13 @@ function readFile(text, fileName) {
   const rows = parseCsv(text);
   if (!rows.length) throw new ImportError(`${fileName} ist leer.`);
   const header = rows[0].map(h => h.trim());
+  const tripColumns = mapTripColumns(header);
+  if (tripColumns) return readTripRows(rows, header, tripColumns, fileName);
   const columns = mapColumns(header);
 
   const missing = Object.entries(COLUMNS).filter(([key, def]) => def.required && !columns[key]).map(([, def]) => def.label);
   if (missing.length) {
     const details = [`Gefundene Spalten: ${header.filter(Boolean).join(', ') || 'keine'}`];
-    if (isTripSummary(header)) {
-      details.push('Die Datei enthält eine Zeile je Fahrt mit Mittelwerten. Das Kennfeld braucht fortlaufende Messwerte mit Temperatur und Leistung.');
-    }
     throw new ImportError(`${fileName}: ${missing.length === 1 ? 'Es fehlt die Pflichtspalte' : 'Es fehlen die Pflichtspalten'} ${missing.join(', ')}.`, details);
   }
 
@@ -228,7 +244,55 @@ function readFile(text, fileName) {
   if (!samples.length) {
     throw new ImportError(`${fileName} enthält keine gültige Messzeile.`, [describeSkipped(skipped)].filter(Boolean));
   }
-  return { samples, skipped, privateColumns: privateColumns(header) };
+  return { summary: false, samples, skipped, privateColumns: privateColumns(header) };
+}
+
+const KM_PER_MILE = 1.609344;
+
+/** Minuten aus "26", "26,5" oder "1:05". */
+function parseMinutes(raw, name) {
+  const clock = (raw ?? '').trim().match(/^(\d+):([0-5]\d)$/);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
+  return parseNumber(raw) * (/\b(h|hours|stunden)\b/.test(name) ? 60 : 1);
+}
+
+/** Jede Zeile wird zu einer Fahrt mit einem einzigen Wert, der über die ganze Fahrzeit gilt. */
+function readTripRows(rows, header, columns, fileName) {
+  const samples = [];
+  const skipped = {};
+  const skip = reason => { skipped[reason] = (skipped[reason] || 0) + 1; };
+  const miles = column => (/\b(mi|miles|mph)\b/.test(column.name) ? KM_PER_MILE : 1);
+
+  for (const row of rows.slice(1)) {
+    const cell = column => row[column.index];
+    const arrival = parseTime(cell(columns.arrival));
+    const minutes = parseMinutes(cell(columns.duration), columns.duration.name);
+    const distance = parseNumber(cell(columns.distance)) * miles(columns.distance);
+    const per100 = parseNumber(cell(columns.consumption)) / miles(columns.consumption);
+    const speed = columns.speed ? parseNumber(cell(columns.speed)) * miles(columns.speed) : distance / minutes * 60;
+    if (!arrival) { skip('Ankunftszeit'); continue; }
+    if (!(minutes > 0 && minutes <= 2880)) { skip('Fahrzeit'); continue; }
+    if (!(distance > 0 && distance <= 3000)) { skip('Strecke'); continue; }
+    if (!(speed > 0 && speed <= 300)) { skip('Geschwindigkeit'); continue; }
+    if (!(per100 >= -100 && per100 <= 300)) { skip('Verbrauch'); continue; }
+    const temp = columns.temp ? columns.temp.convert(parseNumber(cell(columns.temp))) : NaN;
+    samples.push({
+      t: arrival.t - minutes * 60000,
+      zoned: arrival.zoned,
+      trip: columns.trip ? (cell(columns.trip) ?? '').trim() : '',
+      dt: minutes * 60,
+      speed,
+      temp: temp >= COLUMNS.temp.min && temp <= COLUMNS.temp.max ? temp : null,
+      power: per100 * speed / 100,
+      km: distance,
+      kwh: per100 * distance / 100,
+      weather: Boolean(columns.source && /wetter|weather/i.test(cell(columns.source) ?? '')),
+    });
+  }
+  if (!samples.length) {
+    throw new ImportError(`${fileName} enthält keine gültige Fahrt.`, [describeSkipped(skipped)].filter(Boolean));
+  }
+  return { summary: true, samples, skipped, privateColumns: privateColumns(header) };
 }
 
 function describeSkipped(skipped) {
@@ -280,15 +344,53 @@ function buildTrips(samples) {
   return { trips, gaps, duplicates: samples.length - unique.length };
 }
 
+const LONG_TRIP_KM = 50; // darüber gilt die Wettertemperatur am Heimatort nur als Näherung
+
+/** Fahrten aus einem Export mit einer Zeile je Fahrt. Doppelte Fahrten zählen einmal, bevorzugt die mit Temperatur. */
+function buildSummaryTrips(samples) {
+  const unique = new Map();
+  for (const s of samples) {
+    const key = `${s.t}|${s.dt}|${s.km}`;
+    const known = unique.get(key);
+    if (!known || (known.temp === null && s.temp !== null)) unique.set(key, s);
+  }
+  const list = [...unique.values()].sort((a, b) => a.t - b.t);
+  const trips = list.map((s, i) => {
+    const id = s.trip || `Fahrt ${i + 1}`;
+    return { id, samples: [s], summary: true, demo: id.startsWith('DEMO-'), approximate: s.weather && s.temp !== null && s.km > LONG_TRIP_KM, doubts: [] };
+  });
+
+  trips.forEach((trip, i) => {
+    const s = trip.samples[0], next = list[i + 1];
+    // Exporte runden auf ganze Minuten, km/h und km. Erst was darüber hinausgeht, ist ein Widerspruch.
+    const minutes = s.dt / 60;
+    const least = Math.max(0, s.speed - 1) * Math.max(0, minutes - 1) / 60 - 1;
+    const most = (s.speed + 1) * (minutes + 1) / 60 + 1;
+    if (s.km < least || s.km > most) trip.doubts.push('Strecke passt nicht zu Tempo und Fahrzeit');
+    if (next && s.t + s.dt * 1000 > next.t + 60000) trip.doubts.push('überschneidet sich mit der nächsten Fahrt');
+    const per100 = s.kwh / s.km * 100;
+    if (per100 < 5 || per100 > 60) trip.doubts.push('ungewöhnlicher Verbrauch');
+  });
+  return { trips, gaps: 0, duplicates: samples.length - list.length };
+}
+
 /* Summen bleiben in kW·s und km/h·s. Der Faktor 3600 kürzt sich im Verbrauch heraus. */
-const newSum = () => ({ modelSeconds: 0, seconds: 0, speedSeconds: 0, powerSeconds: 0, tempSeconds: 0 });
+const newSum = () => ({ modelSeconds: 0, seconds: 0, speedSeconds: 0, powerSeconds: 0, tempSeconds: 0, tempTime: 0, trips: 0 });
 
 function addTo(sum, s) {
   sum.seconds += s.dt;
-  sum.speedSeconds += s.speed * s.dt;
-  sum.powerSeconds += s.power * s.dt;
-  sum.tempSeconds += s.temp * s.dt;
+  sum.speedSeconds += travelled(s);
+  sum.powerSeconds += s.kwh === undefined ? s.power * s.dt : s.kwh * 3600;
+  if (s.temp !== null) {
+    sum.tempSeconds += s.temp * s.dt;
+    sum.tempTime += s.dt;
+  }
+  if (s.km !== undefined) sum.trips++;
 }
+
+/** Strecke in km/h·s. Fahrtmittelwerte bringen ihre Strecke mit, sonst gilt Geschwindigkeit × Dauer. */
+const travelled = s => (s.km === undefined ? s.speed * s.dt : s.km * 3600);
+const meanTemp = sum => sum.tempSeconds / sum.tempTime;
 
 const km = sum => sum.speedSeconds / 3600;
 const kwh = sum => sum.powerSeconds / 3600;
@@ -300,7 +402,7 @@ const cellKey = (speed, temp) => `${Math.floor(speed / SPEED_STEP) * SPEED_STEP}
 function evaluate(trips) {
   const total = newSum(), below = newSum();
   const cells = new Map();
-  let tempMin = Infinity, tempMax = -Infinity, first = null, last = null, points = 0, demo = 0;
+  let tempMin = Infinity, tempMax = -Infinity, first = null, last = null, points = 0, demo = 0, withoutTemp = 0;
 
   for (const trip of trips) {
     if (trip.demo) demo++;
@@ -310,9 +412,12 @@ function evaluate(trips) {
       if (!last || s.t > last.t) last = s;
       if (!s.dt) continue;
       addTo(total, s);
-      tempMin = Math.min(tempMin, s.temp);
-      tempMax = Math.max(tempMax, s.temp);
+      if (s.temp !== null) {
+        tempMin = Math.min(tempMin, s.temp);
+        tempMax = Math.max(tempMax, s.temp);
+      }
       if (s.speed < SPEED_START) { addTo(below, s); continue; }
+      if (s.temp === null) { withoutTemp++; continue; }
       const key = cellKey(s.speed, s.temp);
       if (!cells.has(key)) {
         const [v, t] = key.split('|').map(Number);
@@ -335,7 +440,7 @@ function evaluate(trips) {
     for (const s of trip.samples) if (s.dt) addTo(sum, s);
     trip.sum = sum;
   }
-  return { trips, total, below, cells, speeds, temps, tempMin, tempMax, first, last, points, demo, tripCount: trips.length, model: buildModel(trips, cells) };
+  return { trips, total, below, cells, speeds, temps, tempMin, tempMax, first, last, points, demo, withoutTemp, summary: Boolean(trips.length && trips[0].summary), tripCount: trips.length, model: buildModel(trips, cells) };
 }
 
 /* ---------- Modell ---------- */
@@ -402,7 +507,7 @@ function fitCoefficients(samples) {
 
 /** Liefert { coefficients, deviation, share } oder { reason }. */
 function buildModel(trips, cells) {
-  const samples = trips.flatMap(trip => trip.samples).filter(s => s.dt > 0);
+  const samples = trips.flatMap(trip => trip.samples).filter(s => s.dt > 0 && s.temp !== null);
   const bySpeed = new Map(), byTemp = new Map();
   for (const cell of cells.values()) {
     for (const [map, key] of [[bySpeed, cell.v], [byTemp, cell.t]]) {
@@ -417,7 +522,7 @@ function buildModel(trips, cells) {
   const lacking = [];
   if (speeds < MODEL_MIN.speeds) lacking.push(`${speeds} von ${MODEL_MIN.speeds} Geschwindigkeitsbereichen`);
   if (temps < MODEL_MIN.temps) lacking.push(`${temps} von ${MODEL_MIN.temps} Temperaturbereichen`);
-  if (samples.length < MODEL_MIN.points) lacking.push(`${fmt(samples.length)} von ${MODEL_MIN.points} Messpunkten`);
+  if (samples.length < MODEL_MIN.points) lacking.push(`${fmt(samples.length)} von ${MODEL_MIN.points} ${trips.length && trips[0].summary ? 'Fahrten mit Temperatur' : 'Messpunkten'}`);
   if (lacking.length) return { reason: `Für das Modell reichen die Daten nicht: ${lacking.join(', ')}.` };
 
   const coefficients = fitCoefficients(samples);
@@ -427,7 +532,7 @@ function buildModel(trips, cells) {
   // Vergleich je gedecktem Feld an den gemessenen Betriebspunkten, gewichtet nach Dauer
   for (const s of samples) {
     if (s.speed < SPEED_START) continue;
-    cells.get(cellKey(s.speed, s.temp)).modelSeconds += modelPower(model, s.speed, s.temp) * s.dt;
+    cells.get(cellKey(s.speed, s.temp)).modelSeconds += modelPower(model, s.speed, s.temp) * travelled(s) / s.speed;
   }
   let seconds = 0, absolute = 0, measured = 0;
   for (const cell of cells.values()) {
@@ -446,9 +551,9 @@ const modelPoint = (model, v, temp) => ({ seconds: 1, speedSeconds: v, powerSeco
 
 /* ---------- Erkenntnis ---------- */
 
-function buildInsight({ cells, model, demo, tripCount }) {
+function buildInsight({ cells, model, demo, tripCount, summary }) {
   const covered = [...cells.values()].filter(isCovered);
-  const source = demo && demo === tripCount ? 'Simulierte Demodaten. ' : demo ? 'Enthält simulierte Demodaten. ' : '';
+  const source = demo && demo === tripCount ? 'Simulierte Demodaten. ' : demo ? 'Enthält simulierte Demodaten. ' : summary ? 'Aus Fahrtmittelwerten. ' : '';
   if (!covered.length) return { text: 'Noch reichen die Messwerte für keine Aussage.', note: source };
 
   // Unter 30 km/h überwiegt die Heizung je Kilometer so stark, dass der Vergleich untypisch wäre.
@@ -594,8 +699,8 @@ function renderKpis({ total, tempMin, tempMax, below }) {
   $('note-consumption').textContent = measured ? `${fmt(kwh(total), 1)} kWh gesamt` : '';
   $('kpi-speed').textContent = fmt(distance / (total.seconds / 3600), 0);
   $('note-speed').textContent = measured ? `mit ${formatDuration(below.seconds)} unter ${SPEED_START} km/h` : '';
-  $('kpi-temperature').textContent = fmt(total.tempSeconds / total.seconds, 1);
-  $('note-temperature').textContent = measured ? `${fmt(tempMin, 1)} bis ${fmt(tempMax, 1)} °C` : '';
+  $('kpi-temperature').textContent = fmt(meanTemp(total), 1);
+  $('note-temperature').textContent = total.tempTime ? `${fmt(tempMin, 1)} bis ${fmt(tempMax, 1)} °C` : '';
 }
 
 function renderMap() {
@@ -610,8 +715,9 @@ function renderMap() {
   const empty = !cells.size;
   table.hidden = empty;
   $('map-empty').hidden = !empty;
-  $('map-empty').textContent = empty ? !state.result.tripCount ? 'Keine Fahrten im gewählten Zeitraum.' : `Keine Messwerte ab ${SPEED_START} km/h mit höchstens ${MAX_GAP_S} s Abstand.` : '';
-  $('map-subtitle').textContent = `${metric.title}, ${modelled ? 'aus dem Modell für die Feldmitte' : 'aus Messwerten'}`;
+  $('map-empty').textContent = empty ? !state.result.tripCount ? 'Keine Fahrten im gewählten Zeitraum.'
+    : state.result.withoutTemp ? 'Ohne Außentemperatur lässt sich kein Kennfeld bilden.' : `Keine Messwerte ab ${SPEED_START} km/h mit höchstens ${MAX_GAP_S} s Abstand.` : '';
+  $('map-subtitle').textContent = `${metric.title}, ${modelled ? 'aus dem Modell für die Feldmitte' : state.result.summary ? 'aus Fahrtmittelwerten' : 'aus Messwerten'}`;
   const modelInput = document.querySelector('input[name="source"][value="model"]');
   modelInput.disabled = !model.coefficients || state.metric === 'density';
   document.querySelector(`input[name="source"][value="${modelled ? 'model' : 'measured'}"]`).checked = true;
@@ -630,12 +736,12 @@ function renderMap() {
   $('scale-max').textContent = values.length ? `${fmt(max, metric.digits)} ${metric.unit}` : '–';
 
   const markedCells = new Set();
-  if (state.marked) for (const s of state.marked.samples) if (s.dt && s.speed >= SPEED_START) markedCells.add(cellKey(s.speed, s.temp));
+  if (state.marked) for (const s of state.marked.samples) if (s.dt && s.temp !== null && s.speed >= SPEED_START) markedCells.add(cellKey(s.speed, s.temp));
   $('marked-trip').hidden = !state.marked;
   if (state.marked) {
     $('marked-text').textContent = markedCells.size
       ? `Fahrbereich von ${state.marked.id}`
-      : `${state.marked.id} hat keine Messwerte ab ${SPEED_START} km/h.`;
+      : `${state.marked.id} liegt nicht im Kennfeld: Es fehlen Werte ab ${SPEED_START} km/h oder die Temperatur.`;
   }
 
   const count = { covered: 0, thin: 0, none: 0 };
@@ -708,14 +814,20 @@ function cellInfo(v, t) {
     const lines = [`${fmt(metric.value(modelCell(v, t)), metric.digits)} ${metric.unit}`, place];
     if (cell && isCovered(cell)) lines.push(`Gemessen ${fmt(metric.value(cell), metric.digits)} ${metric.unit}`);
     else lines.push('Nur hochgerechnet');
-    return [...lines, `Messdauer ${formatDuration(cell ? cell.seconds : 0)}`, `Strecke ${fmt(cell ? km(cell) : 0, 1)} km`];
+    return [...lines, ...cellAmount(cell || newSum())];
   }
   if (!cell) return ['Keine Messung', place];
   const value = metric.value(cell);
   const head = !isCovered(cell) ? 'Zu wenig Daten'
     : Number.isFinite(value) ? `${fmt(value, metric.digits)} ${metric.unit}` : 'Nicht bestimmbar';
-  return [head, place, `Messdauer ${formatDuration(cell.seconds)}`, `Strecke ${fmt(km(cell), 1)} km`];
+  return [head, place, ...cellAmount(cell)];
 }
+
+const cellAmount = sum => [
+  `Messdauer ${formatDuration(sum.seconds)}`,
+  `Strecke ${fmt(km(sum), 1)} km`,
+  ...(sum.trips ? [sum.trips === 1 ? 'aus 1 Fahrt' : `aus ${fmt(sum.trips)} Fahrten`] : []),
+];
 
 function showTooltip(td) {
   const { speeds, temps } = state.result;
@@ -766,7 +878,7 @@ function renderForecast() {
   $('f-range').textContent = fmt(METRICS.range.value(point));
   $('f-vehicle').textContent = `${vehicle.name}, ${formatCapacity(vehicle.capacity)} von voll bis leer`;
   $('forecast-basis').textContent = cell && isCovered(cell)
-    ? `Durch Messungen gedeckt (${formatDuration(cell.seconds)} in diesem Feld)`
+    ? `Durch Messungen gedeckt (${formatDuration(cell.seconds)}${cell.trips ? ` aus ${fmt(cell.trips)} ${cell.trips === 1 ? 'Fahrt' : 'Fahrten'}` : ''} in diesem Feld)`
     : 'Nur hochgerechnet, in diesem Feld fehlen Messungen';
 
   const parts = modelParts(model, v, t);
@@ -990,7 +1102,7 @@ function renderMonthChart() {
       tooltip: () => [
         el('strong', '', show(m)),
         el('p', '', monthName(m.key, 'long')),
-        ...(m.sum ? [el('p', '', `Strecke ${fmt(km(m.sum), 1)} km`), el('p', '', `Mittlere Temperatur ${fmt(m.sum.tempSeconds / m.sum.seconds, 1)} °C`)] : []),
+        ...(m.sum ? [el('p', '', `Strecke ${fmt(km(m.sum), 1)} km`), el('p', '', `Mittlere Temperatur ${fmt(meanTemp(m.sum), 1)} °C`)] : []),
       ],
     })),
     draw(root, x, y, slot) {
@@ -1005,7 +1117,7 @@ function renderMonthChart() {
   });
   fillTable($('month-table'), ['Monat', 'kWh/100 km', 'Strecke in km', 'Mittlere Temperatur in °C'], months.map(m => [
     monthName(m.key, 'long'), Number.isFinite(m.value) ? fmt(m.value, 1) : m.sum ? 'zu wenig Daten' : '–',
-    m.sum ? fmt(km(m.sum), 1) : '–', m.sum ? fmt(m.sum.tempSeconds / m.sum.seconds, 1) : '–',
+    m.sum ? fmt(km(m.sum), 1) : '–', m.sum ? fmt(meanTemp(m.sum), 1) : '–',
   ]));
 }
 
@@ -1028,7 +1140,7 @@ const TRIP_COLUMNS = [
   { key: 'distance', label: 'Strecke in km', value: t => km(t.sum), show: t => fmt(km(t.sum), 1) },
   { key: 'consumption', label: 'kWh/100 km', value: t => consumption(t.sum), show: t => fmt(consumption(t.sum), 1) },
   { key: 'speed', label: 'Mittel km/h', value: t => t.sum.speedSeconds / t.sum.seconds, show: t => fmt(t.sum.speedSeconds / t.sum.seconds) },
-  { key: 'temp', label: 'Mittel °C', value: t => t.sum.tempSeconds / t.sum.seconds, show: t => fmt(t.sum.tempSeconds / t.sum.seconds, 1) },
+  { key: 'temp', label: 'Mittel °C', value: t => meanTemp(t.sum), show: t => `${t.approximate ? '≈ ' : ''}${fmt(meanTemp(t.sum), 1)}` },
 ];
 
 function renderTrips() {
@@ -1056,6 +1168,7 @@ function renderTrips() {
         button.type = 'button';
         button.title = trip.id;
         td.append(button);
+        if (trip.doubts && trip.doubts.length) td.append(el('span', 'doubt', `prüfen: ${trip.doubts.join(', ')}`));
       }
       tr.append(td);
     });
@@ -1126,7 +1239,7 @@ function exportCsv() {
     'Messdauer min', 'Strecke km', 'Messung kWh/100 km', 'Messung Reichweite km', 'Messung kW',
     'Modell kWh/100 km', 'Modell Reichweite km', 'Modell kW', 'Batteriekapazität kWh', 'Herkunft',
   ]];
-  const origin = demo === tripCount ? 'Demodaten' : demo ? 'teilweise Demodaten' : 'importierte Daten';
+  const origin = demo && demo === tripCount ? 'Demodaten' : demo ? 'teilweise Demodaten' : state.result.summary ? 'Fahrtmittelwerte' : 'importierte Daten';
   for (const t of [...temps].reverse()) {
     for (const v of speeds) {
       const cell = cells.get(`${v}|${t}`);
@@ -1155,6 +1268,18 @@ function renderPeriod() {
   const from = first && formatDate(first), to = last && formatDate(last);
   $('period').textContent = first ? `${from === to ? from : `${from} bis ${to}`}${count}` : 'Keine Fahrten im gewählten Zeitraum';
 
+  const { summary } = state.result;
+  const weather = state.result.trips.some(t => t.samples[0].weather);
+  $('kind').hidden = !summary;
+  if (summary) {
+    $('kind').replaceChildren(
+      el('strong', '', 'Fahrtmittelwerte'),
+      ` Jede Fahrt zählt mit ihrem Durchschnitt. Das Kennfeld zeigt ganze Fahrten mit Ampeln und Tempowechseln, nicht den Verbrauch bei konstantem Tempo.${weather ? ' Die Temperatur stammt aus Wetterdaten, nicht aus dem Fahrzeug.' : ''}`,
+    );
+  }
+  $('f-speed-label').textContent = summary ? 'Mittlere Geschwindigkeit der Fahrt' : 'Geschwindigkeit';
+  $('speed-note').textContent = `kWh/100 km ${summary ? 'nach mittlerer Geschwindigkeit der Fahrt' : 'aus Messwerten'}, je Temperaturband`;
+
   const demo = $('demo');
   demo.hidden = !demoCount;
   if (demoCount) {
@@ -1166,16 +1291,33 @@ function renderPeriod() {
 }
 
 function renderReport(source, skipped, gaps, duplicates) {
+  const summary = state.trips[0].summary;
   const skippedCount = Object.values(skipped).reduce((a, b) => a + b, 0);
   const rows = [
     [source.length > 1 ? 'Dateien' : 'Datei', source.join(', ')],
     ['Fahrten', fmt(state.trips.length)],
-    ['Messpunkte', fmt(state.trips.reduce((sum, t) => sum + t.samples.length, 0))],
+    ...(summary ? [] : [['Messpunkte', fmt(state.trips.reduce((sum, t) => sum + t.samples.length, 0))]]),
     ['Übersprungene Zeilen', fmt(skippedCount)],
-    [`Lücken über ${MAX_GAP_S} s`, fmt(gaps)],
+    ...(summary ? [] : [[`Lücken über ${MAX_GAP_S} s`, fmt(gaps)]]),
   ];
   if (duplicates) rows.push(['Doppelte Zeilen', fmt(duplicates)]);
-  $('report').replaceChildren(...rows.map(([label, value]) => {
+  fillList($('report'), rows);
+
+  $('checks-title').hidden = $('checks').hidden = !summary;
+  if (!summary) return;
+  const count = test => state.trips.filter(test).length;
+  const doubt = text => fmt(count(t => t.doubts.some(d => d.startsWith(text))));
+  fillList($('checks'), [
+    ['Strecke unstimmig', doubt('Strecke')],
+    ['Überschneidungen', doubt('überschneidet')],
+    ['Verbrauch ungewöhnlich', doubt('ungewöhnlich')],
+    ['Ohne Temperatur', fmt(count(t => t.samples[0].temp === null))],
+    [`Temperatur genähert (≈)`, fmt(count(t => t.approximate))],
+  ]);
+}
+
+function fillList(list, rows) {
+  list.replaceChildren(...rows.map(([label, value]) => {
     const div = el('div');
     div.append(el('dt', '', label), el('dd', '', value));
     return div;
@@ -1212,6 +1354,14 @@ function importFiles(files, { published = false } = {}) {
   }
   if (!loaded.length) return;
 
+  // Mittelwerte und Messreihen derselben Fahrten würden doppelt zählen, deshalb nie zusammen auswerten.
+  const { summary } = loaded[0];
+  for (let i = loaded.length - 1; i > 0; i--) {
+    if (loaded[i].summary === summary) continue;
+    addMessage('error', `${loaded[i].name} wurde nicht geladen.`, ['Fahrtmittelwerte und fortlaufende Messwerte lassen sich nur getrennt auswerten. Lade die Datei einzeln.']);
+    loaded.splice(i, 1);
+  }
+
   const samples = loaded.flatMap(f => f.samples);
   const skipped = {};
   for (const f of loaded) {
@@ -1225,7 +1375,7 @@ function importFiles(files, { published = false } = {}) {
     }
   }
 
-  const { trips, gaps, duplicates } = buildTrips(samples);
+  const { trips, gaps, duplicates } = summary ? buildSummaryTrips(samples) : buildTrips(samples);
   state.trips = trips;
   // Neue Daten beginnen ungefiltert, sonst könnte ein alter Zeitraum alles ausblenden.
   $('range').value = 'all';
@@ -1242,6 +1392,16 @@ function importFiles(files, { published = false } = {}) {
   if (skippedText) {
     const n = Object.values(skipped).reduce((a, b) => a + b, 0);
     addMessage('warning', n === 1 ? '1 Zeile wurde übersprungen.' : `${fmt(n)} Zeilen wurden übersprungen.`, [skippedText]);
+  }
+  if (summary) {
+    const missing = trips.filter(t => t.samples[0].temp === null).length;
+    if (missing) {
+      addMessage('warning', missing === trips.length ? 'Die Außentemperatur fehlt.' : `Bei ${fmt(missing)} von ${fmt(trips.length)} Fahrten fehlt die Außentemperatur.`, [
+        'Diese Fahrten zählen in Kennzahlen, Monaten und Fahrtenliste, aber nicht in Kennfeld und Modell. Ergänze dafür die Spalte aussentemperatur_c.',
+      ]);
+    }
+    const doubtful = trips.filter(t => t.doubts.length).length;
+    if (doubtful) addMessage('warning', doubtful === 1 ? '1 Fahrt ist auffällig.' : `${fmt(doubtful)} Fahrten sind auffällig.`, ['Sie sind in der Fahrtenliste mit „prüfen“ markiert und werden mitgerechnet.']);
   }
   if (state.result.total.powerSeconds < 0) {
     addMessage('warning', 'Die Batterieleistung ist in Summe negativ.', ['Erwartet wird: Verbrauch positiv, Rekuperation negativ. Prüfe das Vorzeichen in deiner Datei.']);

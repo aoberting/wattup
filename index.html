@@ -54,6 +54,7 @@
     </div>
 
     <p class="demo" id="demo" hidden></p>
+    <p class="demo" id="kind" hidden></p>
     <div id="messages" aria-live="polite"></div>
     <noscript><p class="message message-error">Diese Seite braucht JavaScript, um die Messdaten auszuwerten.</p></noscript>
 
@@ -125,6 +126,8 @@
         </dl>
         <h3>Import</h3>
         <dl class="report" id="report"></dl>
+        <h3 id="checks-title" hidden>Plausibilität</h3>
+        <dl class="report" id="checks" hidden></dl>
       </section>
       </div>
     </div>
@@ -138,7 +141,7 @@
       <div class="forecast-body" id="forecast-body">
         <div class="sliders">
           <div class="slider">
-            <label for="f-speed">Geschwindigkeit</label><output for="f-speed" id="f-speed-out"></output>
+            <label for="f-speed" id="f-speed-label">Geschwindigkeit</label><output for="f-speed" id="f-speed-out"></output>
             <input type="range" id="f-speed" min="10" max="180" step="5" value="100">
           </div>
           <div class="slider">
@@ -160,7 +163,7 @@
     <div class="charts">
       <section class="card" aria-labelledby="speed-title">
         <h2 id="speed-title">Verbrauch über Geschwindigkeit</h2>
-        <p class="note">kWh/100 km aus Messwerten, je Temperaturband</p>
+        <p class="note" id="speed-note"></p>
         <ul class="bands" id="speed-legend"></ul>
         <div class="chart" id="speed-chart"></div>
         <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="speed-table"></table></div></details>
