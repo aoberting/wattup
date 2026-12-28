@@ -4,7 +4,7 @@
 
 Statisches Dashboard, das Messdaten aus Fahrten mit einem Elektroauto auswertet. Das Kennfeld zeigt Verbrauch, Reichweite, Leistung und Datendichte über Fahrgeschwindigkeit und Umgebungstemperatur.
 
-**Stand: Phase 4.** Import von Messreihen und Fahrtmittelwerten, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis, Fahrzeugvarianten, Diagramme, Fahrtenliste, Zeitraumfilter und Export.
+**Stand: Phase 5.** Fahrzeug-Check, Import von Messreihen und Fahrtmittelwerten, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis, Fahrzeugvarianten, Diagramme, Fahrtenliste, Zeitraumfilter und Export.
 
 ## Starten
 
@@ -72,6 +72,14 @@ Grundlast, Rollwiderstand, Luftwiderstand, Heizen und Kühlen. Angepasst nach de
 ## Fahrzeugvarianten
 
 Über „Variante hinzufügen“ lassen sich Fahrzeuge mit Bezeichnung und nutzbarer Batteriekapazität anlegen. Die Kapazität bestimmt die Reichweite, der Verbrauch kommt aus den geladenen Fahrten. Varianten werden nur im eigenen Browser gespeichert.
+
+## Fahrzeug-Check
+
+Prüft, ob die Batterie der gewählten Variante für die geladenen Fahrten reicht.
+
+- Nutzbare Energie = Kapazität × (Ladestand bei Abfahrt − Reserve bei Ankunft). Beides ist einstellbar.
+- Bewertet werden Einzelfahrten und Fahrtage mit einer Ladung je Tag. Ladevorgänge stehen nicht in den Daten.
+- Die Leistung wird mit der optional eingetragenen Maximalleistung verglichen. Fahrtmittelwerte enthalten keine Spitzen und erlauben deshalb kein Urteil über Beschleunigung oder Steigungen.
 
 ## Daten und Datenschutz
 

@@ -222,6 +222,30 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 
 .doubt { display: block; max-width: 260px; color: #e8b04a; font-size: 12px; white-space: normal; }
 
+/* Fahrzeug-Check */
+.check { margin-top: var(--gap); }
+.check-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 32px; }
+.check-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; }
+.check-inputs label { color: var(--ink-2); }
+.check-inputs span { white-space: nowrap; margin-right: 12px; }
+.check-inputs input {
+  width: 72px; min-height: 40px; padding: 0 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2);
+  background: #17141f; color: var(--ink); font: inherit;
+}
+.check-inputs input:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+.check-inputs input:invalid { border-color: #ff7a6b; }
+.check-verdict { max-width: 60ch; margin: 18px 0; font-size: 21px; line-height: 1.35; letter-spacing: -.01em; text-wrap: balance; }
+.check-body { display: grid; grid-template-columns: 1fr 1.4fr; gap: 24px 48px; }
+.check-body > div { min-width: 0; }
+.check-body h3 { margin-top: 0; }
+.check-body .report + h3 { margin-top: 20px; }
+.check-power { margin-top: 6px; font-size: 14px; color: var(--ink-2); }
+.check details { margin-bottom: 8px; }
+.fits { --band: var(--accent); }
+.exceeds { --band: #e8b04a; }
+.chart .part { fill: var(--band); }
+.chart .limit { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+
 /* Diagramme */
 .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); margin-top: var(--gap); }
 .charts .card { display: flex; flex-direction: column; }
@@ -307,7 +331,7 @@ footer { margin: 20px 4px 8px; color: var(--ink-2); font-size: 13px; }
   .board { grid-template-columns: minmax(0, 1fr); }
   .forecast-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .forecast-body > :last-child { grid-column: 1 / -1; }
-  .charts { grid-template-columns: minmax(0, 1fr); }
+  .charts, .check-body { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
   .page { padding: 10px; }

@@ -611,7 +611,8 @@ const VEHICLE_KEY = 'ev-stats.fahrzeuge';
 const DEFAULT_VEHICLE = { id: 'standard', name: 'Mein Elektroauto', capacity: 95 };
 const vehicles = { list: [DEFAULT_VEHICLE], active: DEFAULT_VEHICLE.id };
 const activeVehicle = () => vehicles.list.find(v => v.id === vehicles.active) || vehicles.list[0];
-const validVehicle = v => v && typeof v.id === 'string' && typeof v.name === 'string' && v.name.trim() && v.capacity >= 5 && v.capacity <= 300;
+const validVehicle = v => v && typeof v.id === 'string' && typeof v.name === 'string' && v.name.trim() && v.capacity >= 5 && v.capacity <= 300
+  && (v.power === undefined || (v.power >= 10 && v.power <= 2000));
 
 function loadVehicles() {
   try {
@@ -914,7 +915,7 @@ function renderVehicles() {
 function updateVehicle() {
   saveVehicles();
   renderVehicles();
-  if (state.result) { renderMap(); renderForecast(); }
+  if (state.result) { renderMap(); renderForecast(); renderCheck(); }
 }
 
 /* ---------- Diagramme ---------- */
@@ -1127,6 +1128,112 @@ function renderCharts() {
   renderMonthChart();
 }
 
+/* ---------- Fahrzeug-Check ---------- */
+
+/** Vergleicht den Energiebedarf der Fahrten und Fahrtage mit der Batterie der gewählten Variante. */
+function checkBattery(trips, capacity, start, reserve) {
+  const usable = capacity * (start - reserve) / 100;
+  const days = new Map();
+  let tripsFit = 0, count = 0, longest = null;
+  for (const trip of trips) {
+    if (!(trip.sum.seconds > 0)) continue;
+    const energy = kwh(trip.sum);
+    count++;
+    if (energy <= usable) tripsFit++;
+    if (!longest || energy > longest.energy) longest = { trip, energy };
+    const key = dayOf(trip.samples[0]);
+    if (!days.has(key)) days.set(key, { key, first: trip.samples[0], energy: 0, distance: 0, trips: 0 });
+    const day = days.get(key);
+    day.energy += energy;
+    day.distance += km(trip.sum);
+    day.trips++;
+  }
+  const list = [...days.values()];
+  const sorted = list.map(d => d.energy).sort((a, b) => a - b);
+  // Kleinste Batterie, mit der mindestens 95 % der Fahrtage ohne Zwischenladen gehen
+  const needed = sorted.length ? sorted[Math.ceil(sorted.length * 0.95) - 1] / (start - reserve) * 100 : NaN;
+  return { usable, count, tripsFit, longest, days: list, over: list.filter(d => d.energy > usable), needed };
+}
+
+function describePower(trips, vehicle) {
+  const summary = state.result.summary;
+  let peak = 0;
+  for (const trip of trips) for (const s of trip.samples) if (s.dt && s.power > peak) peak = s.power;
+  if (!(peak > 0)) return 'Keine Leistungswerte vorhanden.';
+  const share = vehicle.power ? ` Das sind ${fmt(peak / vehicle.power * 100)} % der eingetragenen ${fmt(vehicle.power)} kW.` : ' Trage unter „Bearbeiten“ die maximale Leistung ein, um sie zu vergleichen.';
+  return summary
+    ? `Die höchste mittlere Leistung einer Fahrt beträgt ${fmt(peak, 1)} kW.${share} Ob die Leistung beim Beschleunigen oder am Berg genügt, lässt sich daraus nicht ablesen: Spitzen fehlen in Fahrtmittelwerten.`
+    : `Der höchste Messwert beträgt ${fmt(peak, 1)} kW.${share} Kurze Spitzen zwischen zwei Messwerten können höher liegen.`;
+}
+
+function renderCheck() {
+  const { trips } = state.result;
+  const vehicle = activeVehicle();
+  const startInput = $('check-start'), reserveInput = $('check-reserve');
+  if (!startInput.value || !reserveInput.value || !startInput.validity.valid || !reserveInput.validity.valid) return;
+  const start = startInput.valueAsNumber, reserve = reserveInput.valueAsNumber;
+  const check = start > reserve && checkBattery(trips, vehicle.capacity, start, reserve);
+  const ready = Boolean(check && check.count);
+  $('check-vehicle').textContent = `${vehicle.name}, ${formatCapacity(vehicle.capacity)}`;
+  $('check-body').hidden = !ready;
+  $('check-days').hidden = !ready || !check.over.length;
+  if (!ready) {
+    $('check-verdict').textContent = check ? 'Keine Fahrten im gewählten Zeitraum.' : 'Der Ladestand bei Abfahrt muss über der Reserve liegen.';
+    return;
+  }
+
+  const { usable, count, tripsFit, longest, days, over, needed } = check;
+  const daysFit = days.length - over.length;
+  $('check-verdict').textContent = over.length
+    ? `Die Batterie reicht an ${fmt(daysFit)} von ${fmt(days.length)} Fahrtagen ohne Zwischenladen (${fmt(Math.floor(daysFit / days.length * 100))} %).`
+    : `Die Batterie reicht an allen ${fmt(days.length)} Fahrtagen ohne Zwischenladen.`;
+  fillList($('check-values'), [
+    ['Nutzbare Energie je Ladung', `${fmt(usable, 1)} kWh`],
+    ['Einzelfahrten ohne Zwischenladen', `${fmt(tripsFit)} von ${fmt(count)}`],
+    ['Größter Bedarf einer Fahrt', `${fmt(longest.energy, 1)} kWh, ${fmt(km(longest.trip.sum))} km`],
+    ['Nötige Batterie für 95 % der Fahrtage', `${fmt(Math.ceil(needed))} kWh`],
+  ]);
+  $('check-power').textContent = describePower(trips, vehicle);
+
+  const largest = Math.max(usable, ...days.map(d => d.energy));
+  const step = [5, 10, 20, 50, 100, 200, 500].find(s => largest / s <= 16) || 1000;
+  const bins = Array.from({ length: Math.floor(largest / step) + 1 }, (_, i) => ({ from: i * step, fits: 0, exceeds: 0 }));
+  for (const day of days) bins[Math.max(0, Math.floor(day.energy / step))][day.energy <= usable ? 'fits' : 'exceeds']++;
+  const amount = n => `${fmt(n)} ${n === 1 ? 'Fahrtag' : 'Fahrtage'}`;
+  drawChart($('check-chart'), {
+    label: `Fahrtage nach Energiebedarf, nutzbar sind ${fmt(usable, 1)} kWh`,
+    max: Math.max(4, ...bins.map(b => b.fits + b.exceeds)),
+    minSlot: 18,
+    columns: bins.map(b => ({
+      tick: `${b.from}\u2013${b.from + step}`,
+      description: `${span(b.from, step)} kWh: ${amount(b.fits + b.exceeds)}${b.exceeds ? `, davon ${fmt(b.exceeds)} über der nutzbaren Energie` : ''}`,
+      tooltip: () => [
+        el('strong', '', amount(b.fits + b.exceeds)),
+        el('p', '', `${span(b.from, step)} kWh`),
+        ...(b.exceeds ? [el('p', '', `davon ${fmt(b.exceeds)} über der nutzbaren Energie`)] : []),
+      ],
+    })),
+    draw(root, x, y, slot) {
+      const width = Math.min(24, slot - 4);
+      bins.forEach((b, i) => {
+        const gap = b.fits && b.exceeds ? 2 : 0;
+        if (b.fits) root.append(svg('rect', { class: 'part fits', x: x(i) - width / 2, y: y(b.fits), width, height: y(0) - y(b.fits), rx: 2 }));
+        if (b.exceeds) root.append(svg('rect', { class: 'part exceeds', x: x(i) - width / 2, y: y(b.fits + b.exceeds), width, height: Math.max(1, y(b.fits) - y(b.fits + b.exceeds) - gap), rx: 2 }));
+      });
+      const at = x(usable / step - 0.5), top = 10, right = at > x(bins.length - 1) - 90;
+      root.append(
+        svg('line', { class: 'limit', x1: at, x2: at, y1: top, y2: y(0) }),
+        svg('text', { x: at + (right ? -6 : 6), y: top + 6, 'text-anchor': right ? 'end' : 'start' }, `nutzbar ${fmt(usable, 1)} kWh`),
+      );
+    },
+  });
+
+  fillTable($('check-table'), ['Tag', 'Fahrten', 'Strecke in km', 'Bedarf in kWh', 'Zwischenladen in kWh'],
+    [...over].sort((a, b) => b.energy - a.energy).map(d => [
+      formatDate(d.first), fmt(d.trips), fmt(d.distance), fmt(d.energy, 1), `mindestens ${fmt(d.energy - usable, 1)}`,
+    ]));
+}
+
 /* ---------- Fahrtenliste ---------- */
 
 const formatStart = s => new Intl.DateTimeFormat('de-DE', {
@@ -1221,6 +1328,7 @@ function applyFilter() {
   renderMap();
   renderInsight();
   renderForecast();
+  renderCheck();
   renderCharts();
   renderTrips();
   renderPeriod();
@@ -1507,6 +1615,7 @@ function setUpFilterAndTrips() {
     if (state.result) applyFilter();
   });
   for (const id of ['from', 'to']) $(id).addEventListener('change', () => { if (state.result) applyFilter(); });
+  for (const id of ['check-start', 'check-reserve']) $(id).addEventListener('input', () => { if (state.result) renderCheck(); });
   $('export').addEventListener('click', () => { if (state.result && state.result.cells.size) exportCsv(); });
 
   const head = el('tr');
@@ -1535,7 +1644,7 @@ function setUpFilterAndTrips() {
     const now = $('speed-chart').clientWidth;
     if (now === width) return;
     width = now;
-    if (state.result) renderCharts();
+    if (state.result) { renderCheck(); renderCharts(); }
   }).observe($('speed-chart'));
 }
 
@@ -1550,6 +1659,7 @@ function setUpVehicles() {
     $('dialog-title').textContent = vehicle ? 'Variante bearbeiten' : 'Variante hinzufügen';
     $('v-name').value = vehicle ? vehicle.name : '';
     $('v-capacity').value = vehicle ? vehicle.capacity : '';
+    $('v-power').value = vehicle && vehicle.power ? vehicle.power : '';
     $('vehicle-delete').hidden = !vehicle || vehicles.list.length < 2;
     dialog.showModal();
     $('v-name').focus();
@@ -1567,7 +1677,7 @@ function setUpVehicles() {
     updateVehicle();
   });
   $('vehicle-form').addEventListener('submit', () => {
-    const values = { name: $('v-name').value.trim(), capacity: $('v-capacity').valueAsNumber };
+    const values = { name: $('v-name').value.trim(), capacity: $('v-capacity').valueAsNumber, power: $('v-power').valueAsNumber || undefined };
     if (editing) {
       vehicles.list = vehicles.list.map(v => (v === editing ? { ...v, ...values } : v));
     } else {
