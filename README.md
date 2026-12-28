@@ -4,7 +4,7 @@
 
 Statisches Dashboard, das Messdaten aus Fahrten mit einem Elektroauto auswertet. Das Kennfeld zeigt Verbrauch, Reichweite, Leistung und Datendichte über Fahrgeschwindigkeit und Umgebungstemperatur.
 
-**Stand: Phase 2.** Import, Rechenregeln, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis und Fahrzeugvarianten. Diagramme, Fahrtenliste, Zeitraumfilter und Export folgen.
+**Stand: Phase 3.** Import, Kennfeld aus Messung und Modell, Verbrauchsprognose, Erkenntnis, Fahrzeugvarianten, Diagramme, Fahrtenliste, Zeitraumfilter und Export.
 
 ## Starten
 
@@ -52,6 +52,13 @@ Grundlast, Rollwiderstand, Luftwiderstand, Heizen und Kühlen. Angepasst nach de
 - Mindestens 5 Geschwindigkeitsbereiche, 3 Temperaturbereiche und 200 Messpunkte. Ein Bereich zählt ab 3 min und 1 km. Sonst bleibt das Modell mit Begründung ausgeblendet.
 - Hochgerechnete Felder erscheinen als Rahmen, gedeckte als Fläche.
 - Die Abweichung ist der mittlere Betrag der Differenz je gedecktem Feld, gewichtet nach Dauer.
+
+## Auswertung
+
+- **Zeitraum:** gilt für alle Karten, auch für Modell und Prognose. Eine Fahrt zählt zu dem Tag, an dem sie beginnt. „Letzte 30 Tage“ zählt ab der letzten Fahrt in den Daten.
+- **Temperaturbänder:** kalt unter 10 °C, mild 10 bis unter 20 °C, warm ab 20 °C.
+- **Fahrtenliste:** ein Klick markiert die Felder, die eine Fahrt im Kennfeld berührt.
+- **Export:** eine Zeile je Feld mit Messung und Modell, Semikolon und Dezimalkomma für deutsches Excel.
 
 ## Fahrzeugvarianten
 

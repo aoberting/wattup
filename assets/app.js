@@ -330,7 +330,12 @@ function evaluate(trips) {
   };
   const speeds = list.length ? range([SPEED_START, ...list.map(c => c.v)], SPEED_STEP) : [];
   const temps = range(list.map(c => c.t), TEMP_STEP).reverse(); // warm oben
-  return { total, below, cells, speeds, temps, tempMin, tempMax, first, last, points, demo, tripCount: trips.length, model: buildModel(trips, cells) };
+  for (const trip of trips) {
+    const sum = newSum();
+    for (const s of trip.samples) if (s.dt) addTo(sum, s);
+    trip.sum = sum;
+  }
+  return { trips, total, below, cells, speeds, temps, tempMin, tempMax, first, last, points, demo, tripCount: trips.length, model: buildModel(trips, cells) };
 }
 
 /* ---------- Modell ---------- */
@@ -443,7 +448,7 @@ const modelPoint = (model, v, temp) => ({ seconds: 1, speedSeconds: v, powerSeco
 
 function buildInsight({ cells, model, demo, tripCount }) {
   const covered = [...cells.values()].filter(isCovered);
-  const source = demo === tripCount ? 'Simulierte Demodaten. ' : demo ? 'Enthält simulierte Demodaten. ' : '';
+  const source = demo && demo === tripCount ? 'Simulierte Demodaten. ' : demo ? 'Enthält simulierte Demodaten. ' : '';
   if (!covered.length) return { text: 'Noch reichen die Messwerte für keine Aussage.', note: source };
 
   // Unter 30 km/h überwiegt die Heizung je Kilometer so stark, dass der Vergleich untypisch wäre.
@@ -528,6 +533,13 @@ function fmt(x, digits = 0) {
   return /[1-9]/.test(text) ? text : text.replace('\u2212', '');
 }
 
+/** Kalendertag eines Messwerts als JJJJ-MM-TT, in Ortszeit. */
+function dayOf(s) {
+  const d = new Date(s.t);
+  if (s.zoned) d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
 const formatDate = s => new Intl.DateTimeFormat('de-DE', {
   day: 'numeric', month: 'long', year: 'numeric', ...(s.zoned ? {} : { timeZone: 'UTC' }),
 }).format(s.t);
@@ -548,7 +560,7 @@ const METRICS = {
   density: { title: 'Messdauer in Minuten', unit: 'min', digits: 0, value: sum => sum.seconds / 60 },
 };
 
-const state = { result: null, metric: 'consumption', source: 'measured', focus: null };
+const state = { result: null, metric: 'consumption', source: 'measured', focus: null, trips: [], marked: null, sort: { key: 'start', direction: -1 } };
 
 const SCALE = ['#2b2252', '#4a3a96', '#7560d6', '#a994ff', '#e6dfff']
   .map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
@@ -598,7 +610,7 @@ function renderMap() {
   const empty = !cells.size;
   table.hidden = empty;
   $('map-empty').hidden = !empty;
-  $('map-empty').textContent = empty ? `Keine Messwerte ab ${SPEED_START} km/h mit höchstens ${MAX_GAP_S} s Abstand.` : '';
+  $('map-empty').textContent = empty ? !state.result.tripCount ? 'Keine Fahrten im gewählten Zeitraum.' : `Keine Messwerte ab ${SPEED_START} km/h mit höchstens ${MAX_GAP_S} s Abstand.` : '';
   $('map-subtitle').textContent = `${metric.title}, ${modelled ? 'aus dem Modell für die Feldmitte' : 'aus Messwerten'}`;
   const modelInput = document.querySelector('input[name="source"][value="model"]');
   modelInput.disabled = !model.coefficients || state.metric === 'density';
@@ -616,6 +628,15 @@ function renderMap() {
   const min = Math.min(...values), max = Math.max(...values);
   $('scale-min').textContent = fmt(min, metric.digits);
   $('scale-max').textContent = values.length ? `${fmt(max, metric.digits)} ${metric.unit}` : '–';
+
+  const markedCells = new Set();
+  if (state.marked) for (const s of state.marked.samples) if (s.dt && s.speed >= SPEED_START) markedCells.add(cellKey(s.speed, s.temp));
+  $('marked-trip').hidden = !state.marked;
+  if (state.marked) {
+    $('marked-text').textContent = markedCells.size
+      ? `Fahrbereich von ${state.marked.id}`
+      : `${state.marked.id} hat keine Messwerte ab ${SPEED_START} km/h.`;
+  }
 
   const count = { covered: 0, thin: 0, none: 0 };
   const body = el('tbody');
@@ -644,7 +665,9 @@ function renderMap() {
           } else td.style.setProperty('--cell', `rgb(${rgb.join(' ')})`);
         }
       }
-      td.setAttribute('aria-label', cellInfo(v, t).join(', '));
+      const isMarked = markedCells.has(`${v}|${t}`);
+      td.classList.toggle('marked', isMarked);
+      td.setAttribute('aria-label', cellInfo(v, t).join(', ') + (isMarked ? ', von der markierten Fahrt berührt' : ''));
       tr.append(td);
     });
     body.append(tr);
@@ -700,7 +723,12 @@ function showTooltip(td) {
   const tip = $('tooltip');
   tip.replaceChildren(el('strong', '', head), ...lines.map(line => el('p', '', line)));
   tip.hidden = false;
-  const cell = td.getBoundingClientRect(), box = tip.getBoundingClientRect();
+  placeTooltip(td);
+}
+
+function placeTooltip(target) {
+  const tip = $('tooltip');
+  const cell = target.getBoundingClientRect(), box = tip.getBoundingClientRect();
   const left = Math.min(Math.max(8, cell.left + cell.width / 2 - box.width / 2), document.documentElement.clientWidth - box.width - 8);
   const top = cell.top - box.height - 10 >= 8 ? cell.top - box.height - 10 : cell.bottom + 10;
   tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
@@ -777,13 +805,372 @@ function updateVehicle() {
   if (state.result) { renderMap(); renderForecast(); }
 }
 
+/* ---------- Diagramme ---------- */
+
+const BANDS = [
+  { key: 'cold', name: 'kalt', range: 'unter 10 °C', has: t => t < 10 },
+  { key: 'mild', name: 'mild', range: '10 bis unter 20 °C', has: t => t >= 10 && t < 20 },
+  { key: 'warm', name: 'warm', range: 'ab 20 °C', has: t => t >= 20 },
+];
+
+function svg(tag, attributes = {}, text) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Runde Achsenschritte ab null. */
+function axisTicks(max) {
+  const raw = max / 4;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(f => f * power).find(s => s >= raw);
+  const ticks = [];
+  for (let i = 0; i === 0 || ticks[ticks.length - 1] < max; i++) ticks.push(i * step);
+  return ticks;
+}
+
+/** Gemeinsames Gerüst: Achsen, Spalten mit Tooltip und Pfeiltasten. draw(x, y, slot, plot) zeichnet die Daten. */
+function drawChart(host, { label, max, columns, minSlot, draw }) {
+  host.replaceChildren();
+  if (!(max > 0)) {
+    host.append(el('p', 'empty', 'Für dieses Diagramm reichen die Messwerte nicht.'));
+    return;
+  }
+  const height = 270, left = 34, right = 8, top = 22, bottom = 26;
+  const width = Math.max(host.clientWidth, left + right + columns.length * minSlot);
+  const ticks = axisTicks(max);
+  const slot = (width - left - right) / columns.length;
+  const x = i => left + slot * (i + 0.5);
+  const y = value => height - bottom - (height - top - bottom) * value / ticks[ticks.length - 1];
+  const root = svg('svg', { width, height, role: 'group', 'aria-label': label });
+  for (const tick of ticks) {
+    root.append(
+      svg('line', { class: 'grid', x1: left, x2: width - right, y1: y(tick), y2: y(tick) }),
+      svg('text', { x: left - 8, y: y(tick) + 4, 'text-anchor': 'end' }, fmt(tick, Number.isInteger(ticks[1]) ? 0 : 1)),
+    );
+  }
+  const every = Math.ceil(Math.max(...columns.map(c => c.tick.length)) * 6.6 / slot);
+  columns.forEach((c, i) => {
+    if (i % every === 0) root.append(svg('text', { x: x(i), y: height - 8, 'text-anchor': 'middle' }, c.tick));
+  });
+  draw(root, x, y, slot);
+
+  const hits = columns.map((c, i) => {
+    const hit = svg('rect', {
+      class: 'hit', x: left + slot * i + 1, y: top - 8, width: Math.max(1, slot - 2), height: height - top - bottom + 8, rx: 4,
+      tabindex: i ? -1 : 0, role: 'img', 'aria-label': c.description,
+    });
+    const show = () => { $('tooltip').replaceChildren(...c.tooltip()); $('tooltip').hidden = false; placeTooltip(hit); };
+    hit.addEventListener('pointerenter', show);
+    hit.addEventListener('pointerleave', hideTooltip);
+    hit.addEventListener('focus', show);
+    hit.addEventListener('blur', hideTooltip);
+    hit.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { hideTooltip(); return; }
+      const target = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: columns.length - 1 }[e.key];
+      if (target === undefined) return;
+      e.preventDefault();
+      if (!hits[target]) return;
+      hit.setAttribute('tabindex', -1);
+      hits[target].setAttribute('tabindex', 0);
+      hits[target].focus();
+    });
+    return hit;
+  });
+  root.append(...hits);
+  host.append(root);
+}
+
+function fillTable(table, head, rows) {
+  const line = (cells, tag) => {
+    const tr = el('tr');
+    cells.forEach((text, i) => {
+      const cell = el(tag === 'th' || i === 0 ? 'th' : 'td', '', text);
+      if (cell.tagName === 'TH') cell.scope = tag === 'th' ? 'col' : 'row';
+      tr.append(cell);
+    });
+    return tr;
+  };
+  const thead = el('thead'), tbody = el('tbody');
+  thead.append(line(head, 'th'));
+  tbody.append(...rows.map(row => line(row, 'td')));
+  table.replaceChildren(thead, tbody);
+}
+
+const coveredConsumption = sum => (sum && isCovered(sum) ? consumption(sum) : NaN);
+
+function renderSpeedChart() {
+  const { cells, speeds } = state.result;
+  const series = BANDS.map(band => {
+    const sums = new Map();
+    for (const cell of cells.values()) {
+      if (!band.has(cell.t)) continue;
+      if (!sums.has(cell.v)) sums.set(cell.v, newSum());
+      const sum = sums.get(cell.v);
+      sum.seconds += cell.seconds;
+      sum.speedSeconds += cell.speedSeconds;
+      sum.powerSeconds += cell.powerSeconds;
+    }
+    return { ...band, values: speeds.map(v => coveredConsumption(sums.get(v))) };
+  });
+  $('speed-legend').replaceChildren(...BANDS.map(band => {
+    const li = el('li', band.key);
+    li.append(el('i', 'band-key'), `${band.name}, ${band.range}`);
+    return li;
+  }));
+
+  const show = value => (Number.isFinite(value) ? fmt(value, 1) : 'zu wenig Daten');
+  drawChart($('speed-chart'), {
+    label: 'Verbrauch über Geschwindigkeit je Temperaturband',
+    max: Math.max(0, ...series.flatMap(s => s.values).filter(Number.isFinite)),
+    minSlot: 18,
+    columns: speeds.map((v, i) => ({
+      tick: `${v}\u2013${v + SPEED_STEP}`,
+      description: `${span(v, SPEED_STEP)} km/h: ${series.map(s => `${s.name} ${show(s.values[i])}`).join(', ')}`,
+      tooltip: () => [
+        el('strong', '', `${span(v, SPEED_STEP)} km/h`),
+        ...series.map(s => {
+          const row = el('p', `band-row ${s.key}`);
+          row.append(el('i', 'band-key'), el('b', '', show(s.values[i])), s.name);
+          return row;
+        }),
+      ],
+    })),
+    draw(root, x, y) {
+      for (const s of series) {
+        // Fehlt ein Bereich, bricht die Linie ab, statt ihn zu überbrücken.
+        let path = '', pen = false;
+        s.values.forEach((value, i) => {
+          if (!Number.isFinite(value)) { pen = false; return; }
+          path += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(value).toFixed(1)}`;
+          pen = true;
+        });
+        root.append(svg('path', { class: `line ${s.key}`, d: path }));
+        s.values.forEach((value, i) => {
+          if (Number.isFinite(value)) root.append(svg('circle', { class: `dot ${s.key}`, cx: x(i), cy: y(value), r: 5 }));
+        });
+      }
+    },
+  });
+  fillTable($('speed-table'), ['km/h', ...BANDS.map(b => `${b.name} (${b.range})`)],
+    speeds.map((v, i) => [span(v, SPEED_STEP), ...series.map(s => show(s.values[i]))]));
+}
+
+const monthName = (key, style) => new Intl.DateTimeFormat('de-DE', { month: style, year: 'numeric', timeZone: 'UTC' }).format(new Date(`${key}-01T00:00:00Z`));
+
+function renderMonthChart() {
+  const sums = new Map();
+  for (const trip of state.result.trips) {
+    for (const s of trip.samples) {
+      if (!s.dt) continue;
+      const key = dayOf(s).slice(0, 7);
+      if (!sums.has(key)) sums.set(key, newSum());
+      addTo(sums.get(key), s);
+    }
+  }
+  const months = [];
+  const used = [...sums.keys()].sort();
+  if (used.length) {
+    let [year, month] = used[0].split('-').map(Number);
+    for (let key = used[0]; key <= used[used.length - 1];) {
+      months.push({ key, sum: sums.get(key), value: coveredConsumption(sums.get(key)) });
+      if (++month > 12) { month = 1; year++; }
+      key = `${year}-${String(month).padStart(2, '0')}`;
+    }
+  }
+  const show = m => (Number.isFinite(m.value) ? `${fmt(m.value, 1)} kWh/100 km` : m.sum ? 'Zu wenig Daten' : 'Keine Fahrten');
+  drawChart($('month-chart'), {
+    label: 'Verbrauch je Monat',
+    max: Math.max(0, ...months.map(m => m.value).filter(Number.isFinite)),
+    minSlot: 22,
+    columns: months.map(m => ({
+      tick: `${m.key.slice(5)}/${m.key.slice(2, 4)}`,
+      description: `${monthName(m.key, 'long')}: ${show(m)}`,
+      tooltip: () => [
+        el('strong', '', show(m)),
+        el('p', '', monthName(m.key, 'long')),
+        ...(m.sum ? [el('p', '', `Strecke ${fmt(km(m.sum), 1)} km`), el('p', '', `Mittlere Temperatur ${fmt(m.sum.tempSeconds / m.sum.seconds, 1)} °C`)] : []),
+      ],
+    })),
+    draw(root, x, y, slot) {
+      const width = Math.min(24, slot - 4);
+      months.forEach((m, i) => {
+        if (!(m.value > 0)) return;
+        const left = x(i) - width / 2, top = y(m.value), base = y(0), r = Math.min(4, base - top);
+        root.append(svg('path', { class: 'bar', d: `M${left} ${base}V${top + r}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}V${base}z` }));
+        if (slot >= 30) root.append(svg('text', { class: 'cap', x: x(i), y: top - 6, 'text-anchor': 'middle' }, fmt(m.value, 1)));
+      });
+    },
+  });
+  fillTable($('month-table'), ['Monat', 'kWh/100 km', 'Strecke in km', 'Mittlere Temperatur in °C'], months.map(m => [
+    monthName(m.key, 'long'), Number.isFinite(m.value) ? fmt(m.value, 1) : m.sum ? 'zu wenig Daten' : '–',
+    m.sum ? fmt(km(m.sum), 1) : '–', m.sum ? fmt(m.sum.tempSeconds / m.sum.seconds, 1) : '–',
+  ]));
+}
+
+function renderCharts() {
+  hideTooltip();
+  renderSpeedChart();
+  renderMonthChart();
+}
+
+/* ---------- Fahrtenliste ---------- */
+
+const formatStart = s => new Intl.DateTimeFormat('de-DE', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', ...(s.zoned ? {} : { timeZone: 'UTC' }),
+}).format(s.t);
+
+const TRIP_COLUMNS = [
+  { key: 'id', label: 'Fahrt', value: t => t.id, show: t => t.id },
+  { key: 'start', label: 'Start', value: t => t.samples[0].t, show: t => formatStart(t.samples[0]) },
+  { key: 'duration', label: 'Dauer', value: t => t.sum.seconds, show: t => formatDuration(t.sum.seconds) },
+  { key: 'distance', label: 'Strecke in km', value: t => km(t.sum), show: t => fmt(km(t.sum), 1) },
+  { key: 'consumption', label: 'kWh/100 km', value: t => consumption(t.sum), show: t => fmt(consumption(t.sum), 1) },
+  { key: 'speed', label: 'Mittel km/h', value: t => t.sum.speedSeconds / t.sum.seconds, show: t => fmt(t.sum.speedSeconds / t.sum.seconds) },
+  { key: 'temp', label: 'Mittel °C', value: t => t.sum.tempSeconds / t.sum.seconds, show: t => fmt(t.sum.tempSeconds / t.sum.seconds, 1) },
+];
+
+function renderTrips() {
+  const { key, direction } = state.sort;
+  const column = TRIP_COLUMNS.find(c => c.key === key);
+  const collator = new Intl.Collator('de', { numeric: true });
+  const sorted = state.result.trips.map(trip => ({ trip, value: column.value(trip) })).sort((a, b) => {
+    if (typeof a.value === 'string') return direction * collator.compare(a.value, b.value);
+    // Nicht bestimmbare Werte stehen immer am Ende.
+    if (!Number.isFinite(a.value) || !Number.isFinite(b.value)) return Number.isFinite(b.value) - Number.isFinite(a.value);
+    return direction * (a.value - b.value);
+  });
+
+  document.querySelectorAll('#trips thead th').forEach(th => {
+    if (th.dataset.key === key) th.setAttribute('aria-sort', direction > 0 ? 'ascending' : 'descending');
+    else th.removeAttribute('aria-sort');
+  });
+  $('trips').tBodies[0].replaceChildren(...sorted.map(({ trip }) => {
+    const tr = el('tr');
+    tr.trip = trip;
+    TRIP_COLUMNS.forEach((c, i) => {
+      const td = el('td', '', i ? c.show(trip) : undefined);
+      if (!i) {
+        const button = el('button', '', trip.id);
+        button.type = 'button';
+        button.title = trip.id;
+        td.append(button);
+      }
+      tr.append(td);
+    });
+    return tr;
+  }));
+  updateSelectedRow();
+}
+
+function updateSelectedRow() {
+  for (const tr of $('trips').tBodies[0].rows) {
+    const selected = tr.trip === state.marked;
+    tr.classList.toggle('selected', selected);
+    tr.querySelector('button').setAttribute('aria-pressed', selected);
+  }
+}
+
+function markTrip(trip) {
+  state.marked = trip;
+  renderMap();
+  updateSelectedRow();
+  if (!trip) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  $('map-title').closest('.card').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'nearest' });
+  const first = $('map').querySelector('td.marked');
+  if (first) $('map-scroll').scrollLeft = first.offsetLeft - 120;
+}
+
+/* ---------- Zeitraum ---------- */
+
+/** Eine Fahrt gehört zu dem Tag, an dem sie beginnt. "Letzte 30 Tage" zählt ab der letzten Fahrt in den Daten. */
+function filteredTrips() {
+  const range = $('range').value;
+  if (range === 'all' || !state.trips.length) return state.trips;
+  const days = state.trips.map(t => dayOf(t.samples[0]));
+  let from = $('from').value, to = $('to').value;
+  if (range !== 'custom') {
+    const end = new Date(`${days.reduce((a, b) => (b > a ? b : a))}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - Number(range) + 1);
+    from = end.toISOString().slice(0, 10);
+    to = '';
+  }
+  return state.trips.filter((t, i) => (!from || days[i] >= from) && (!to || days[i] <= to));
+}
+
+function applyFilter() {
+  state.result = evaluate(filteredTrips());
+  if (!state.result.trips.includes(state.marked)) state.marked = null;
+  state.focus = null;
+  renderKpis(state.result);
+  renderMap();
+  renderInsight();
+  renderForecast();
+  renderCharts();
+  renderTrips();
+  renderPeriod();
+  $('export').disabled = !state.result.cells.size;
+}
+
+/* ---------- Export ---------- */
+
+/** Eine Zeile je Feld, mit Semikolon, Dezimalkomma und BOM, damit deutsches Excel die Datei direkt öffnet. */
+function exportCsv() {
+  const { cells, speeds, temps, model, demo, tripCount } = state.result;
+  const number = (x, digits) => (Number.isFinite(x) ? x.toFixed(digits).replace('.', ',') : '');
+  const triple = sum => ['consumption', 'range', 'power'].map(key => number(METRICS[key].value(sum), METRICS[key].digits));
+  const rows = [[
+    'Geschwindigkeit von km/h', 'Geschwindigkeit bis km/h', 'Temperatur von °C', 'Temperatur bis °C', 'Datenlage',
+    'Messdauer min', 'Strecke km', 'Messung kWh/100 km', 'Messung Reichweite km', 'Messung kW',
+    'Modell kWh/100 km', 'Modell Reichweite km', 'Modell kW', 'Batteriekapazität kWh', 'Herkunft',
+  ]];
+  const origin = demo === tripCount ? 'Demodaten' : demo ? 'teilweise Demodaten' : 'importierte Daten';
+  for (const t of [...temps].reverse()) {
+    for (const v of speeds) {
+      const cell = cells.get(`${v}|${t}`);
+      const covered = Boolean(cell) && isCovered(cell);
+      rows.push([
+        v, v + SPEED_STEP, t, t + TEMP_STEP, covered ? 'gedeckt' : cell ? 'zu wenig Daten' : 'keine Messung',
+        number(cell ? cell.seconds / 60 : 0, 1), number(cell ? km(cell) : 0, 1),
+        ...(covered ? triple(cell) : ['', '', '']),
+        ...(model.coefficients ? triple(modelCell(v, t)) : ['', '', '']),
+        number(activeVehicle().capacity, 1), origin,
+      ]);
+    }
+  }
+  const blob = new Blob([`\uFEFF${rows.map(row => row.join(';')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+  const link = el('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `wattup-kennfeld-${dayOf(state.result.first)}-bis-${dayOf(state.result.last)}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function renderPeriod() {
+  const { first, last, tripCount, demo: demoCount } = state.result;
+  const all = state.trips.length;
+  const count = tripCount === all ? '' : `, ${fmt(tripCount)} von ${fmt(all)} Fahrten`;
+  const from = first && formatDate(first), to = last && formatDate(last);
+  $('period').textContent = first ? `${from === to ? from : `${from} bis ${to}`}${count}` : 'Keine Fahrten im gewählten Zeitraum';
+
+  const demo = $('demo');
+  demo.hidden = !demoCount;
+  if (demoCount) {
+    demo.replaceChildren(
+      el('strong', '', 'Demodaten'),
+      ` ${demoCount === tripCount ? 'Alle Fahrten sind' : `${fmt(demoCount)} von ${fmt(tripCount)} Fahrten sind`} simuliert. Die Werte sagen nichts über ein echtes Auto aus.`,
+    );
+  }
+}
+
 function renderReport(source, skipped, gaps, duplicates) {
-  const { result } = state;
   const skippedCount = Object.values(skipped).reduce((a, b) => a + b, 0);
   const rows = [
     [source.length > 1 ? 'Dateien' : 'Datei', source.join(', ')],
-    ['Fahrten', fmt(result.tripCount)],
-    ['Messpunkte', fmt(result.points)],
+    ['Fahrten', fmt(state.trips.length)],
+    ['Messpunkte', fmt(state.trips.reduce((sum, t) => sum + t.samples.length, 0))],
     ['Übersprungene Zeilen', fmt(skippedCount)],
     [`Lücken über ${MAX_GAP_S} s`, fmt(gaps)],
   ];
@@ -793,19 +1180,6 @@ function renderReport(source, skipped, gaps, duplicates) {
     div.append(el('dt', '', label), el('dd', '', value));
     return div;
   }));
-
-  const from = formatDate(result.first), to = formatDate(result.last);
-  $('period').textContent = from === to ? from : `${from} bis ${to}`;
-
-  const demo = $('demo');
-  demo.hidden = !result.demo;
-  if (result.demo) {
-    const all = result.demo === result.tripCount;
-    demo.replaceChildren(
-      el('strong', '', 'Demodaten'),
-      ` ${all ? 'Alle Fahrten sind' : `${fmt(result.demo)} von ${fmt(result.tripCount)} Fahrten sind`} simuliert. Die Werte sagen nichts über ein echtes Auto aus.`,
-    );
-  }
 }
 
 function addMessage(kind, title, details = []) {
@@ -852,11 +1226,14 @@ function importFiles(files, { published = false } = {}) {
   }
 
   const { trips, gaps, duplicates } = buildTrips(samples);
-  state.result = evaluate(trips);
-  state.focus = null;
-  renderKpis(state.result);
-  renderMap();
-  renderInsight();
+  state.trips = trips;
+  // Neue Daten beginnen ungefiltert, sonst könnte ein alter Zeitraum alles ausblenden.
+  $('range').value = 'all';
+  $('custom-range').hidden = true;
+  const days = trips.map(t => dayOf(t.samples[0])).sort();
+  $('from').value = days[0];
+  $('to').value = days[days.length - 1];
+  applyFilter();
   presetForecast();
   renderForecast();
   renderReport(loaded.map(f => f.name), skipped, gaps, duplicates);
@@ -964,6 +1341,44 @@ function setUpControls() {
   });
 }
 
+function setUpFilterAndTrips() {
+  $('range').addEventListener('change', () => {
+    $('custom-range').hidden = $('range').value !== 'custom';
+    if (state.result) applyFilter();
+  });
+  for (const id of ['from', 'to']) $(id).addEventListener('change', () => { if (state.result) applyFilter(); });
+  $('export').addEventListener('click', () => { if (state.result && state.result.cells.size) exportCsv(); });
+
+  const head = el('tr');
+  head.append(...TRIP_COLUMNS.map(c => {
+    const th = el('th'), button = el('button', '', c.label);
+    th.scope = 'col';
+    th.dataset.key = c.key;
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const { key, direction } = state.sort;
+      state.sort = { key: c.key, direction: key === c.key ? -direction : c.key === 'id' ? 1 : -1 };
+      if (state.result) renderTrips();
+    });
+    th.append(button);
+    return th;
+  }));
+  $('trips').tHead.replaceChildren(head);
+  $('trips').tBodies[0].addEventListener('click', e => {
+    const row = e.target.closest('tr');
+    if (row) markTrip(row.trip === state.marked ? null : row.trip);
+  });
+  $('unmark').addEventListener('click', () => { markTrip(null); $('map').querySelector('td[tabindex="0"]').focus({ preventScroll: true }); });
+
+  let width = 0;
+  new ResizeObserver(() => {
+    const now = $('speed-chart').clientWidth;
+    if (now === width) return;
+    width = now;
+    if (state.result) renderCharts();
+  }).observe($('speed-chart'));
+}
+
 function setUpVehicles() {
   loadVehicles();
   renderVehicles();
@@ -1005,6 +1420,7 @@ function setUpVehicles() {
 }
 
 setUpVehicles();
+setUpFilterAndTrips();
 setUpMap();
 setUpControls();
 loadStartData();

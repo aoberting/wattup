@@ -30,11 +30,27 @@
       <p class="period" id="period"></p>
     </div>
 
-    <div class="vehicle-row">
+    <div class="filter-row">
+      <div class="filter-group">
+      <label for="range">Zeitraum</label>
+      <select id="range">
+        <option value="all">Gesamt</option>
+        <option value="30">Letzte 30 Tage</option>
+        <option value="90">Letzte 90 Tage</option>
+        <option value="365">Letzte 12 Monate</option>
+        <option value="custom">Eigener Zeitraum</option>
+      </select>
+      <span class="custom-range" id="custom-range" hidden>
+        <span class="date"><label for="from">von</label> <input type="date" id="from"></span>
+        <span class="date"><label for="to">bis</label> <input type="date" id="to"></span>
+      </span>
+      </div>
+      <div class="filter-group">
       <label for="vehicle">Fahrzeugvariante</label>
       <select id="vehicle"></select>
       <button class="button-quiet" type="button" id="vehicle-edit">Bearbeiten</button>
       <button class="button-quiet" type="button" id="vehicle-add">Variante hinzufügen</button>
+      </div>
     </div>
 
     <p class="demo" id="demo" hidden></p>
@@ -71,6 +87,8 @@
           </div>
         </div>
 
+        <p class="marked-trip" id="marked-trip" hidden><span id="marked-text"></span> <button class="button-quiet" type="button" id="unmark">Markierung aufheben</button></p>
+
         <div class="map-scroll" id="map-scroll">
           <table class="map" id="map" role="grid" aria-labelledby="map-title" aria-describedby="map-subtitle"></table>
           <p class="empty" id="map-empty" hidden></p>
@@ -83,7 +101,10 @@
           <span class="key" data-source="model" hidden><i class="swatch solid" aria-hidden="true"></i>durch Messung gedeckt</span>
           <span class="key" data-source="model" hidden><i class="swatch projected" aria-hidden="true"></i>nur hochgerechnet</span>
         </div>
-        <p class="note model-note" id="model-note"></p>
+        <div class="map-foot">
+          <p class="note" id="model-note"></p>
+          <button class="button-quiet" type="button" id="export">Kennfeld als CSV exportieren</button>
+        </div>
       </section>
 
       <div class="side">
@@ -133,6 +154,30 @@
           <h3>Energieanteile</h3>
           <dl class="shares" id="shares"></dl>
         </div>
+      </div>
+    </section>
+
+    <div class="charts">
+      <section class="card" aria-labelledby="speed-title">
+        <h2 id="speed-title">Verbrauch über Geschwindigkeit</h2>
+        <p class="note">kWh/100 km aus Messwerten, je Temperaturband</p>
+        <ul class="bands" id="speed-legend"></ul>
+        <div class="chart" id="speed-chart"></div>
+        <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="speed-table"></table></div></details>
+      </section>
+      <section class="card" aria-labelledby="month-title">
+        <h2 id="month-title">Verbrauch je Monat</h2>
+        <p class="note">kWh/100 km einschließlich Standzeiten</p>
+        <div class="chart" id="month-chart"></div>
+        <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="month-table"></table></div></details>
+      </section>
+    </div>
+
+    <section class="card trips-card" aria-labelledby="trips-title">
+      <h2 id="trips-title">Fahrten</h2>
+      <p class="note">Wähle eine Fahrt, um ihren Fahrbereich im Kennfeld zu markieren.</p>
+      <div class="table-scroll trips-scroll" id="trips-scroll">
+        <table class="data-table trips" id="trips"><thead></thead><tbody></tbody></table>
       </div>
     </section>
   </main>

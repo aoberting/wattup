@@ -78,7 +78,7 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
   border-radius: 12px; background: var(--accent); color: #120c2b;
   font: inherit; font-weight: 600; border: 0; cursor: pointer; white-space: nowrap;
 }
-.button:focus-visible, .button-quiet:focus-visible, select:focus-visible, input[type="range"]:focus-visible { outline: 2px solid var(--mark); outline-offset: 3px; }
+.button:focus-visible, .button-quiet:focus-visible, select:focus-visible, summary:focus-visible, input[type="date"]:focus-visible, input[type="range"]:focus-visible { outline: 2px solid var(--mark); outline-offset: 3px; }
 .button:hover { background: #b09cff; }
 .button-quiet {
   min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2);
@@ -90,10 +90,12 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 .title-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin: 28px 4px 16px; }
 .period { color: var(--ink-2); font-size: 14px; }
 
-/* Fahrzeugvariante */
-.vehicle-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 4px 16px; font-size: 14px; }
-.vehicle-row label { color: var(--ink-2); margin-right: 4px; }
-.vehicle-row select {
+/* Filter und Fahrzeugvariante */
+.date { white-space: nowrap; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 0 4px 16px; font-size: 14px; }
+.filter-group, .custom-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.filter-row label { color: var(--ink-2); margin-right: 4px; }
+.filter-row select, .filter-row input {
   min-height: 40px; max-width: 100%; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .2);
   background: #17141f; color: var(--ink); font: inherit; text-overflow: ellipsis;
 }
@@ -182,7 +184,12 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 .key { display: inline-flex; align-items: center; gap: 8px; }
 .swatch { width: 18px; height: 14px; border-radius: 4px; }
 
-.model-note { margin-top: 10px; }
+.map td.marked { outline: 2px solid var(--mark); outline-offset: 0; }
+.map td.marked:hover, .map td.marked:focus { outline-width: 3px; }
+.marked-trip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; font-size: 14px; }
+.marked-trip::before { content: ""; width: 16px; height: 14px; border: 2px solid var(--mark); border-radius: 4px; }
+.marked-trip span { overflow-wrap: anywhere; }
+.map-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-top: 12px; }
 
 /* Erkenntnis: die einzige vollflächig violette Karte */
 .side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
@@ -211,6 +218,54 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 .shares div { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; }
 .shares dd { font-variant-numeric: tabular-nums; }
 .shares i { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: linear-gradient(var(--accent) 0 0) 0 0 / var(--share) 100% no-repeat, rgba(255, 255, 255, .1); }
+
+/* Diagramme */
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); margin-top: var(--gap); }
+.charts .card { display: flex; flex-direction: column; }
+.chart { margin-top: auto; padding-top: 12px; overflow-x: auto; scrollbar-color: #5a48ad transparent; }
+.chart svg { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart text { fill: var(--ink-2); }
+.chart .cap { fill: var(--ink); }
+.chart .grid { stroke: rgba(255, 255, 255, .09); }
+.chart .line { fill: none; stroke: var(--band); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--band); stroke: var(--card-solid); stroke-width: 2; }
+.chart .bar { fill: var(--accent); }
+.chart .hit { fill: transparent; outline: none; }
+.chart .hit:hover, .chart .hit:focus { fill: rgba(255, 255, 255, .06); }
+.chart .hit:focus-visible { stroke: var(--mark); stroke-width: 2; }
+.cold { --band: #3987e5; }
+.mild { --band: #199e70; }
+.warm { --band: #e0662f; }
+.bands { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
+.bands li { display: flex; align-items: center; gap: 8px; }
+.band-key { display: inline-block; flex: none; width: 16px; height: 3px; border-radius: 2px; background: var(--band); }
+.tooltip .band-row { display: flex; align-items: center; gap: 8px; }
+.tooltip .band-row b { color: var(--ink); font-weight: 600; }
+details { margin-top: 12px; font-size: 14px; }
+summary { width: max-content; padding: 6px 0; color: var(--ink-2); cursor: pointer; border-radius: 6px; }
+summary:hover { color: var(--ink); }
+
+/* Tabellen */
+.table-scroll { position: relative; overflow: auto; scrollbar-color: #5a48ad transparent; }
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.data-table th, .data-table td { padding: 9px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid rgba(255, 255, 255, .07); }
+.data-table th { font-weight: 400; color: var(--ink-2); }
+.data-table :is(th, td):first-child { text-align: left; }
+.trips-card { margin-top: var(--gap); }
+.trips-scroll { max-height: 460px; margin-top: 12px; }
+.trips thead th { position: sticky; top: 0; z-index: 1; padding: 0; background: var(--card-solid); }
+.trips button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.trips thead button { width: 100%; min-height: 40px; padding: 0 12px; text-align: inherit; }
+.trips thead button:hover, .trips th[aria-sort] button { color: var(--ink); }
+.trips thead button::after { content: "↕"; margin-left: 6px; opacity: .45; }
+.trips th[aria-sort="ascending"] button::after { content: "↑"; opacity: 1; }
+.trips th[aria-sort="descending"] button::after { content: "↓"; opacity: 1; }
+.trips tbody tr { cursor: pointer; }
+.trips tbody tr:hover { background: rgba(255, 255, 255, .05); }
+.trips tbody tr.selected { background: rgba(180, 236, 81, .1); }
+.trips tbody button { max-width: 260px; min-height: 28px; padding: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.trips tr.selected td:first-child { box-shadow: inset 3px 0 var(--mark); }
+.trips button:focus-visible { outline: 2px solid var(--mark); outline-offset: -2px; border-radius: 6px; }
 
 /* Datenlage */
 .coverage { display: flex; gap: 2px; height: 8px; margin: 18px 0 12px; }
@@ -249,6 +304,7 @@ footer { margin: 20px 4px 8px; color: var(--ink-2); font-size: 13px; }
   .board { grid-template-columns: minmax(0, 1fr); }
   .forecast-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .forecast-body > :last-child { grid-column: 1 / -1; }
+  .charts { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
   .page { padding: 10px; }
@@ -260,7 +316,9 @@ footer { margin: 20px 4px 8px; color: var(--ink-2); font-size: 13px; }
   .kpi .value small { display: block; margin-top: 4px; }
   .brand img { height: 56px; }
   .forecast-body { grid-template-columns: minmax(0, 1fr); }
-  .vehicle-row label, .vehicle-row select { width: 100%; }
+  .filter-group { width: 100%; }
+  .filter-group > label, .filter-group > select { width: 100%; }
+  .map-foot .button-quiet { width: 100%; }
   .map-controls, .segmented { width: 100%; }
   .segmented label { flex: 1 1 auto; }
   .segmented span { padding: 0 6px; font-size: 13px; }
