@@ -1222,17 +1222,19 @@ function renderCheck() {
       ],
     })),
     draw(root, x, y, slot) {
-      const width = Math.min(24, slot - 4);
-      bins.forEach((b, i) => {
-        const gap = b.fits && b.exceeds ? 2 : 0;
-        if (b.fits) root.append(svg('rect', { class: 'part fits', x: x(i) - width / 2, y: y(b.fits), width, height: y(0) - y(b.fits), rx: 2 }));
-        if (b.exceeds) root.append(svg('rect', { class: 'part exceeds', x: x(i) - width / 2, y: y(b.fits + b.exceeds), width, height: Math.max(1, y(b.fits) - y(b.fits + b.exceeds) - gap), rx: 2 }));
-      });
       const at = x(usable / step - 0.5), top = 10, right = at > x(bins.length - 1) - 90;
       root.append(
         svg('line', { class: 'limit', x1: at, x2: at, y1: top, y2: y(0) }),
         svg('text', { x: at + (right ? -6 : 6), y: top + 6, 'text-anchor': right ? 'end' : 'start' }, `nutzbar ${fmt(usable, 1)} kWh`),
       );
+      const width = Math.min(24, slot - 4);
+      bins.forEach((b, i) => {
+        const gap = b.fits && b.exceeds ? 2 : 0;
+        if (b.fits) root.append(svg('rect', { class: 'part fits', x: x(i) - width / 2, y: y(b.fits), width, height: y(0) - y(b.fits), rx: 2 }));
+        // Einzelne Tage wären neben hohen Balken kaum zu sehen, deshalb steht die Anzahl darüber.
+        if (slot >= 24 && b.fits + b.exceeds) root.append(svg('text', { class: 'cap', x: x(i), y: y(b.fits + b.exceeds) - 6, 'text-anchor': 'middle' }, fmt(b.fits + b.exceeds)));
+        if (b.exceeds) root.append(svg('rect', { class: 'part exceeds', x: x(i) - width / 2, y: y(b.fits + b.exceeds), width, height: Math.max(1, y(b.fits) - y(b.fits + b.exceeds) - gap), rx: 2 }));
+      });
     },
   });
 
@@ -1248,6 +1250,15 @@ const SEASONS = {
   a: { name: 'Sommer', at: 'im Sommer', hint: 'Juni bis August', months: ['06', '07', '08'] },
   b: { name: 'Winter', at: 'im Winter', hint: 'Dezember bis Februar', months: ['12', '01', '02'] },
 };
+
+/** ["2026-01", "2026-02", "2026-12"] wird zu "Jan., Feb., Dez. 2026". */
+function listMonths(months) {
+  const short = key => new Intl.DateTimeFormat('de-DE', { month: 'short', timeZone: 'UTC' }).format(new Date(`${key}-01T00:00:00Z`));
+  return months.map((key, i) => {
+    const next = months[i + 1];
+    return short(key) + (next && next.slice(0, 4) === key.slice(0, 4) ? '' : ` ${key.slice(0, 4)}`);
+  }).join(', ');
+}
 
 function comparePeriods() {
   const custom = $('compare-mode').value === 'custom';
@@ -1268,11 +1279,13 @@ function comparePeriods() {
         addTo(bySpeed.get(v), s);
       }
     }
+    // Die Jahreszeit nennt nur Monate, für die es Fahrten gibt.
+    const months = [...new Set(trips.map(t => dayOf(t.samples[0]).slice(0, 7)))].sort();
     return {
       key: `period-${id}`, trips, total, bySpeed,
       name: custom ? `Zeitraum ${id.toUpperCase()}` : SEASONS[id].name,
       at: custom ? `in Zeitraum ${id.toUpperCase()}` : SEASONS[id].at,
-      hint: custom ? '' : ` (${SEASONS[id].hint})`,
+      hint: custom ? '' : ` (${months.length ? listMonths(months) : SEASONS[id].hint})`,
     };
   });
 }

@@ -267,7 +267,7 @@ h3 { font-size: 14px; font-weight: 500; margin-top: 24px; }
 .chart { margin-top: auto; padding-top: 12px; overflow-x: auto; scrollbar-color: #5a48ad transparent; }
 .chart svg { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart text { fill: var(--ink-2); }
-.chart .cap { fill: var(--ink); }
+.chart .cap { fill: var(--ink); paint-order: stroke; stroke: var(--card-solid); stroke-width: 4px; }
 .chart .grid { stroke: rgba(255, 255, 255, .09); }
 .chart .line { fill: none; stroke: var(--band); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: var(--band); stroke: var(--card-solid); stroke-width: 2; }
