@@ -1042,8 +1042,8 @@ function renderSpeedChart() {
   });
 }
 
-/** Verbrauch über Geschwindigkeit. series: [{ key, name, label, values }], ein Wert je Geschwindigkeitsbereich. */
-function drawSpeedLines({ host, legend, table, label, speeds, series }) {
+/** Verbrauch über Geschwindigkeit oder Temperatur. series: [{ key, name, label, values }], ein Wert je Bereich. */
+function drawSpeedLines({ host, legend, table, label, speeds, series, unit = 'km/h', step = SPEED_STEP }) {
   legend.replaceChildren(...series.map(s => {
     const li = el('li', s.key);
     li.append(el('i', 'band-key'), s.label);
@@ -1056,10 +1056,10 @@ function drawSpeedLines({ host, legend, table, label, speeds, series }) {
     max: Math.max(0, ...series.flatMap(s => s.values).filter(Number.isFinite)),
     minSlot: 18,
     columns: speeds.map((v, i) => ({
-      tick: `${v}\u2013${v + SPEED_STEP}`,
-      description: `${span(v, SPEED_STEP)} km/h: ${series.map(s => `${s.name} ${show(s.values[i])}`).join(', ')}`,
+      tick: step === SPEED_STEP ? `${v}\u2013${v + step}` : fmt(v),
+      description: `${span(v, step)} ${unit}: ${series.map(s => `${s.name} ${show(s.values[i])}`).join(', ')}`,
       tooltip: () => [
-        el('strong', '', `${span(v, SPEED_STEP)} km/h`),
+        el('strong', '', `${span(v, step)} ${unit}`),
         ...series.map(s => {
           const row = el('p', `band-row ${s.key}`);
           row.append(el('i', 'band-key'), el('b', '', show(s.values[i])), s.name);
@@ -1083,8 +1083,8 @@ function drawSpeedLines({ host, legend, table, label, speeds, series }) {
       }
     },
   });
-  fillTable(table, ['km/h', ...series.map(s => s.label)],
-    speeds.map((v, i) => [span(v, SPEED_STEP), ...series.map(s => show(s.values[i]))]));
+  fillTable(table, [unit, ...series.map(s => s.label)],
+    speeds.map((v, i) => [span(v, step), ...series.map(s => show(s.values[i]))]));
 }
 
 const monthName = (key, style) => new Intl.DateTimeFormat('de-DE', { month: style, year: 'numeric', timeZone: 'UTC' }).format(new Date(`${key}-01T00:00:00Z`));
@@ -1842,8 +1842,11 @@ function setUpVehicles() {
   });
 }
 
-setUpVehicles();
-setUpFilterAndTrips();
-setUpMap();
-setUpControls();
-loadStartData();
+// vergleich.html nutzt dieselben Rechenregeln, hat aber einen eigenen Ablauf.
+if ($('map')) {
+  setUpVehicles();
+  setUpFilterAndTrips();
+  setUpMap();
+  setUpControls();
+  loadStartData();
+}

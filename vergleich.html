@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Zwei Elektroautos bei gleichem Tempo und gleicher Außentemperatur vergleichen.">
+<meta name="theme-color" content="#09080d">
+<title>Fahrzeugvergleich – Wattup</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="preload" href="assets/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/app.js" defer></script>
+<script src="assets/vergleich.js" defer></script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"></div>
+
+<div class="page">
+  <header class="card topbar">
+    <p class="brand"><img src="assets/logo.png" width="360" height="345" alt="">Wattup</p>
+    <nav class="pages" aria-label="Seiten">
+      <a href="./">Kennfeld</a>
+      <a href="vergleich.html" aria-current="page">Fahrzeugvergleich</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="title-row">
+      <h1>Zwei Fahrzeuge im Vergleich</h1>
+      <p class="period">Bei gleichem Tempo und gleicher Außentemperatur</p>
+    </div>
+
+    <div class="vehicles">
+      <section class="card vehicle-card vehicle-a" id="a-card" aria-labelledby="a-title">
+        <h2 id="a-title">Fahrzeug 1</h2>
+        <div class="vehicle-fields">
+          <div><label for="a-name">Bezeichnung</label><input type="text" id="a-name" maxlength="40" autocomplete="off"></div>
+          <div><label for="a-capacity">Nutzbare kWh</label><input type="number" id="a-capacity" min="5" max="300" step="0.1" inputmode="decimal"></div>
+        </div>
+        <div class="vehicle-data">
+          <p class="note" id="a-info">Noch keine Fahrten geladen</p>
+          <div>
+            <input class="visually-hidden" type="file" id="a-file" accept=".csv,.tsv,.txt,text/csv" multiple aria-label="CSV für Fahrzeug 1 laden">
+            <label class="button" for="a-file">CSV laden</label>
+          </div>
+        </div>
+      </section>
+      <section class="card vehicle-card vehicle-b" id="b-card" aria-labelledby="b-title">
+        <h2 id="b-title">Fahrzeug 2</h2>
+        <div class="vehicle-fields">
+          <div><label for="b-name">Bezeichnung</label><input type="text" id="b-name" maxlength="40" autocomplete="off"></div>
+          <div><label for="b-capacity">Nutzbare kWh</label><input type="number" id="b-capacity" min="5" max="300" step="0.1" inputmode="decimal"></div>
+        </div>
+        <div class="vehicle-data">
+          <p class="note" id="b-info">Noch keine Fahrten geladen</p>
+          <div>
+            <input class="visually-hidden" type="file" id="b-file" accept=".csv,.tsv,.txt,text/csv" multiple aria-label="CSV für Fahrzeug 2 laden">
+            <label class="button" for="b-file">CSV laden</label>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <p class="demo" id="kind" hidden></p>
+    <div id="messages" aria-live="polite"></div>
+    <noscript><p class="message message-error">Diese Seite braucht JavaScript, um die Messdaten auszuwerten.</p></noscript>
+
+    <p class="card empty" id="waiting"></p>
+
+    <div id="results" hidden>
+      <div class="fair">
+        <div class="side">
+          <section class="insight" aria-labelledby="fair-title">
+            <h2 id="fair-title">Unter gleichen Bedingungen</h2>
+            <p class="insight-text" id="verdict"></p>
+            <p class="insight-note" id="verdict-note"></p>
+          </section>
+          <section class="card length-card" aria-labelledby="length-title">
+            <h2 id="length-title">Nach Länge der Fahrt</h2>
+            <p class="note">kWh/100 km bei gleichem Tempo und gleicher Temperatur, nur Fahrten ähnlicher Länge gegeneinander</p>
+            <div class="table-scroll"><table class="data-table" id="length-table"></table></div>
+          </section>
+        </div>
+        <section class="card" aria-label="Kennzahlen">
+          <div class="table-scroll"><table class="data-table" id="compare-table"></table></div>
+        </section>
+      </div>
+
+      <section class="card" aria-labelledby="diff-title">
+        <h2 id="diff-title">Wer verbraucht wo weniger?</h2>
+        <p class="note" id="diff-subtitle"></p>
+        <div class="map-scroll" id="diff-scroll"><table class="map" id="diff" role="grid" aria-labelledby="diff-title" aria-describedby="diff-subtitle"></table></div>
+        <div class="legend">
+          <div class="scale"><span id="scale-a"></span><span class="scale-bar diverging"></span><span id="scale-b"></span></div>
+          <span class="key"><i class="swatch thin"></i>nur eines gemessen oder zu wenig Daten</span>
+          <span class="key"><i class="swatch none"></i>keine Messung</span>
+        </div>
+      </section>
+
+      <div class="charts">
+        <section class="card" aria-labelledby="speed-title">
+          <h2 id="speed-title">Verbrauch über Geschwindigkeit</h2>
+          <p class="note">kWh/100 km, je Bereich nur bei Temperaturen, die beide Fahrzeuge gefahren sind</p>
+          <ul class="bands" id="speed-legend"></ul>
+          <div class="chart" id="speed-chart"></div>
+          <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="speed-table"></table></div></details>
+        </section>
+        <section class="card" aria-labelledby="temp-title">
+          <h2 id="temp-title">Verbrauch über Außentemperatur</h2>
+          <p class="note">kWh/100 km ab der genannten Temperatur in Schritten von 5 °C, nur bei Tempo, das beide gefahren sind</p>
+          <ul class="bands" id="temp-legend"></ul>
+          <div class="chart" id="temp-chart"></div>
+          <details><summary>Als Tabelle</summary><div class="table-scroll"><table class="data-table" id="temp-table"></table></div></details>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer>Alle Daten werden nur in deinem Browser verarbeitet und nicht hochgeladen.</footer>
+</div>
+
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>

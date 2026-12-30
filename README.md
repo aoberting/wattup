@@ -86,6 +86,16 @@ Prüft, ob die Batterie der gewählten Variante für die geladenen Fahrten reich
 
 Sommer (Juni bis August) gegen Winter (Dezember bis Februar) oder zwei eigene Zeiträume. Die Kernzahl vergleicht bei gleichem Tempo: je Geschwindigkeitsbereich, gewichtet mit der gemeinsamen Strecke. So verfälschen mehr Autobahnfahrten in einem der Zeiträume das Ergebnis nicht.
 
+## Fahrzeugvergleich
+
+`vergleich.html` stellt zwei Fahrzeuge gegenüber. Fahrzeug 1 startet mit `data/fahrten.csv`, Fahrzeug 2 lädst du über „CSV laden“. Beide Dateien lassen sich ersetzen.
+
+- Verglichen wird je Feld aus Tempo und Temperatur, und nur dort, wo beide Fahrzeuge genug Daten haben (3 min und 1 km). Jedes Feld zählt mit der Strecke beider Fahrzeuge.
+- So verfälschen mehr Winterfahrten oder mehr Autobahn bei einem der Fahrzeuge das Ergebnis nicht. Streckenprofil, Zuladung, Reifen und Fahrweise bleiben unberücksichtigt.
+- Zusätzlich getrennt nach Fahrten unter 10 km, 10 bis unter 50 km und ab 50 km, weil kurze Fahrten je Kilometer mehr verbrauchen.
+- Unter 3 gemeinsamen Feldern nennt die Seite kein Ergebnis.
+- Bezeichnung und Batteriekapazität werden im eigenen Browser gespeichert, Fahrten nicht.
+
 ## Daten und Datenschutz
 
 `data/fahrten.csv` enthält 687 echte Fahrten eines Elektroautos als Beispieldaten, eine Zeile je Fahrt. Sie erscheinen beim Öffnen der Seite, bis eine eigene CSV geladen wird.
